@@ -1,12 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-only",
-  "description": "Desktop-only updater, process, and shell permissions for VidSize",
+  "description": "Desktop-only updater permissions for VidSize",
   "windows": ["main"],
   "platforms": ["linux", "windows", "macOS"],
   "permissions": [
-    "updater:default",
-    "process:default",
-    "shell:default"
+    "updater:default"
   ]
 }

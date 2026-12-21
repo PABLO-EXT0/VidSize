@@ -1,87 +1,129 @@
-//! VidSize Tauri v2 desktop/mobile backend.
+//! VidSize: the app around the queue.
 
 pub mod commands;
-pub mod hardware;
+pub mod engine;
+pub mod ffmpeg;
 pub mod history;
 pub mod models;
+pub mod process;
 pub mod runner;
 pub mod updater;
 
+#[cfg(target_os = "android")]
+mod android;
+
 use std::sync::Arc;
 
-use tauri::Manager;
-use tokio::sync::RwLock;
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+use tokio::sync::Semaphore;
 
+use crate::engine::Engine;
 use crate::history::HistoryDb;
-use crate::models::HardwareCaps;
-use crate::runner::JobManager;
+use crate::models::{JobProgressEvent, JobStatusEvent};
+use crate::runner::{Events, Runner};
 
 pub struct AppState {
-    pub caps: Arc<RwLock<HardwareCaps>>,
+    pub engine: Arc<dyn Engine>,
     pub history: HistoryDb,
-    pub runner: JobManager,
+    pub runner: Runner,
+    /// Pictures for the interface are made two at a time, so a long queue of
+    /// thumbnails does not slow down the press.
+    pub pictures: Semaphore,
+}
+
+struct AppEvents(AppHandle);
+
+impl Events for AppEvents {
+    fn status(&self, event: JobStatusEvent) {
+        let _ = self.0.emit("job-status", event);
+    }
+
+    fn progress(&self, event: JobProgressEvent) {
+        let _ = self.0.emit("job-progress", event);
+    }
+
+    fn all_done(&self, finished: usize, failed: usize, saved_bytes: i64) {
+        let watching = self.0.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
+        if watching {
+            return;
+        }
+        let _ = self.0.notification().builder().title("VidSize").body(done_message(finished, failed, saved_bytes)).show();
+    }
+
+    fn busy(&self, _busy: bool) {
+        #[cfg(target_os = "android")]
+        android::keep_awake(&self.0, _busy);
+    }
+}
+
+fn done_message(finished: usize, failed: usize, saved_bytes: i64) -> String {
+    let videos = |n: usize| if n == 1 { "1 video".to_string() } else { format!("{n} videos") };
+    let mb = saved_bytes.max(0) as f64 / 1024.0 / 1024.0;
+    let saved = if mb >= 1024.0 { format!("{:.2} GB", mb / 1024.0) } else { format!("{mb:.0} MB") };
+    match (finished, failed) {
+        (0, f) => format!("{} could not be pressed", videos(f)),
+        (n, 0) => format!("{} done, {saved} back", videos(n)),
+        (n, f) => format!("{} done, {saved} back. {} could not be pressed", videos(n), videos(f)),
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .try_init();
+    let _ = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).try_init();
 
-    let mut builder = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_android_encoder::init());
-
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        builder = builder
-            .plugin(tauri_plugin_updater::Builder::new().build())
-            .plugin(tauri_plugin_process::init())
-            .plugin(tauri_plugin_shell::init());
-    }
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     builder
         .setup(|app| {
-            let app_data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("vidsize"));
-            let history = HistoryDb::open(&app_data_dir)
-                .map_err(|e| std::io::Error::other(e))?;
+            let data_dir = app.path().app_data_dir()?;
+            let history = HistoryDb::open_or_reset(&data_dir).map_err(std::io::Error::other)?;
             let settings = history.get_settings().unwrap_or_default();
-            let caps = hardware::detect_hardware_caps();
-            let runner = JobManager::new(settings.concurrency);
+            #[cfg(target_os = "android")]
+            let engine: Arc<dyn Engine> = Arc::new(android::AndroidEngine::new(app.handle().clone()));
+            #[cfg(not(target_os = "android"))]
+            let engine: Arc<dyn Engine> = Arc::new(ffmpeg::FfmpegEngine::default());
 
-            app.manage(AppState {
-                caps: Arc::new(RwLock::new(caps)),
-                history,
-                runner,
-            });
+            // Testing the graphics card takes a second or two, so start before anyone asks.
+            let early = engine.clone();
+            tauri::async_runtime::spawn(async move { early.caps().await });
 
+            let events = Arc::new(AppEvents(app.handle().clone()));
+            let runner = Runner::new(engine.clone(), events, history.clone(), settings.concurrency);
+            app.manage(AppState { engine, history, runner, pictures: Semaphore::new(2) });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_hardware_caps,
             commands::probe_files,
-            commands::analyze_job,
+            commands::get_frames,
+            commands::get_preview,
             commands::enqueue_jobs,
-            commands::start_queue,
             commands::pause_job,
             commands::resume_job,
             commands::cancel_job,
-            commands::remove_job,
-            commands::generate_preview_frames,
             commands::get_history,
             commands::clear_history,
             commands::get_stats,
             commands::get_settings,
             commands::save_settings,
-            commands::open_path_in_explorer,
+            commands::show_file,
             commands::check_updates,
             commands::install_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running VidSize");
+        .build(tauri::generate_context!())
+        .expect("VidSize could not start")
+        .run(|app, event| {
+            // Leave no encoder running and no half-made file behind.
+            if let tauri::RunEvent::Exit = event {
+                let runner = app.state::<AppState>().runner.clone();
+                tauri::async_runtime::block_on(runner.shut_down());
+            }
+        });
 }
