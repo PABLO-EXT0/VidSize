@@ -12,7 +12,7 @@
 
     <application>
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="com.vidsize.encoder.VidSizeFileProvider"
             android:authorities="${applicationId}.vidsize.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
