@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "VidSize — Obsidian Prism Studio",
+        "title": "VidSize \u2014 Obsidian Prism Studio",
         "width": 1320,
         "height": 840,
         "minWidth": 360,
@@ -45,7 +45,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_ED25519_PUBLIC_KEY_FROM_TAURI_SIGNER",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQwNTBFNTNDQ0M1QTg2QkIKUldTN2hsck1QT1ZRUUEzSHZ5T1ZrcU82QjdZb1dNREkxdGFjS0VRUWJWeittKzFpbDJvYkRmQWgK",
       "endpoints": [
         "https://github.com/PABLO-EXT0/VidSize/releases/download/vidsize-channel/latest.json"
       ]
