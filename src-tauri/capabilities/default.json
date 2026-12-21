@@ -1,15 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default permissions for VidSize",
+  "description": "Default cross-platform permissions for VidSize",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "dialog:default",
     "notification:default",
     "opener:default",
-    "updater:default",
-    "process:default",
-    "shell:default"
+    "android-encoder:default"
   ]
 }
