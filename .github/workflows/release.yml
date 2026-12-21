@@ -1,0 +1,530 @@
+name: VidSize Build & Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the VidSize update feed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vidsize-channel
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+
+      - name: Compute release version and changelog
+        id: meta
+        run: |
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          TAG="vidsize-v${VERSION}"
+          python3 -I - "$VERSION" <<'PY'
+          import sys
+          version = sys.argv[1]
+          parts = version.split(".")
+          if len(parts) != 3 or not all(p.isdigit() for p in parts):
+              sys.exit(f"Version {version!r} is not a numeric triplet")
+          print(f"Version {version} is valid")
+          PY
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.txt"
+          git log -n 10 --pretty=format:"- %s (%h)" > "$NOTES_FILE" || echo "- Automated release ${TAG}" > "$NOTES_FILE"
+          cat "$NOTES_FILE"
+
+      - name: Upload release notes artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.txt
+
+  build-linux:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libasound2-dev \
+            libdbus-1-dev \
+            pkg-config \
+            libgtk-3-dev \
+            libxdo-dev \
+            libfuse2 \
+            curl \
+            xz-utils
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Fetch FFmpeg sidecar binaries
+        run: bash scripts/fetch-ffmpeg-sidecars.sh
+
+      - name: Install JS dependencies & stamp version
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          npm ci
+          node -e '
+            const fs = require("fs");
+            const v = process.env.RELEASE_VERSION;
+            for (const f of ["package.json", "src-tauri/tauri.conf.json"]) {
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              j.version = v;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+            }
+            let cargo = fs.readFileSync("Cargo.toml", "utf8");
+            cargo = cargo.replace(/^version = ".*"$/m, `version = "${v}"`);
+            fs.writeFileSync("Cargo.toml", cargo);
+          '
+
+      - name: Run Rust & Frontend tests
+        run: |
+          cargo test --workspace
+          npm test
+
+      - name: Build unsigned Linux bundles (AppImage + deb)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          npx tauri build --bundles appimage,deb --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+          APPIMAGE_PATH=$(ls target/release/bundle/appimage/*.AppImage | head -n 1)
+          ABS_APPIMAGE_PATH=$(readlink -f "$APPIMAGE_PATH")
+
+          rm -rf /tmp/vidsize-appimage-repack
+          mkdir -p /tmp/vidsize-appimage-repack
+          (cd /tmp/vidsize-appimage-repack && APPIMAGE_EXTRACT_AND_RUN=1 "$ABS_APPIMAGE_PATH" --appimage-extract >/dev/null)
+          patchelf --remove-rpath /tmp/vidsize-appimage-repack/squashfs-root/usr/bin/vidsize
+
+          cat <<'EOF' > /tmp/vidsize-appimage-repack/squashfs-root/AppRun
+          #! /usr/bin/env bash
+          set -e
+          this_dir="$(readlink -f "$(dirname "$0")")"
+
+          # Prefer the host distro's native WebKitGTK / Wayland / GTK libraries when
+          # every shared library resolves cleanly on the host. This avoids Ubuntu 22.04's
+          # bundled WebKitGTK stalling on newer Wayland/NVIDIA drivers (e.g. Arch Linux),
+          # while seamlessly falling back to the bundled libraries on older/minimal distros.
+          if [ -z "${VIDSIZE_USE_BUNDLED_LIBS:-}" ] && command -v ldd >/dev/null 2>&1; then
+            if ! ldd "$this_dir/usr/bin/vidsize" 2>/dev/null | grep -q "not found"; then
+              exec "$this_dir/usr/bin/vidsize" "$@"
+            fi
+          fi
+
+          export LD_LIBRARY_PATH="$this_dir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          if [ -f "$this_dir/apprun-hooks/linuxdeploy-plugin-gtk.sh" ]; then
+            source "$this_dir/apprun-hooks/linuxdeploy-plugin-gtk.sh"
+          fi
+          exec "$this_dir/AppRun.wrapped" "$@"
+          EOF
+          chmod 0755 /tmp/vidsize-appimage-repack/squashfs-root/AppRun
+          chmod -R a+rX /tmp/vidsize-appimage-repack/squashfs-root
+
+          APPIMAGETOOL=$(find "$HOME/.cache/tauri" -maxdepth 4 -type f \( -name "appimagetool*" -o -name "*appimagetool*" \) 2>/dev/null | head -n 1 || true)
+          if [ -z "$APPIMAGETOOL" ]; then
+            APPIMAGETOOL="/tmp/appimagetool-x86_64.AppImage"
+            curl -fsSL -o "$APPIMAGETOOL" "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          fi
+          chmod +x "$APPIMAGETOOL"
+
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream /tmp/vidsize-appimage-repack/squashfs-root "$ABS_APPIMAGE_PATH"
+          rm -rf /tmp/vidsize-appimage-repack
+
+          mkdir -p dist-artifacts
+          cp target/release/bundle/appimage/*.AppImage dist-artifacts/
+          cp target/release/bundle/deb/*.deb dist-artifacts/
+          ls -lh dist-artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: dist-artifacts/*
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Fetch FFmpeg sidecar binaries
+        shell: pwsh
+        run: ./scripts/fetch-ffmpeg-sidecars.ps1
+
+      - name: Install JS dependencies & stamp version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          npm ci
+          node -e '
+            const fs = require("fs");
+            const v = process.env.RELEASE_VERSION;
+            for (const f of ["package.json", "src-tauri/tauri.conf.json"]) {
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              j.version = v;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+            }
+            let cargo = fs.readFileSync("Cargo.toml", "utf8");
+            cargo = cargo.replace(/^version = ".*"$/m, `version = "${v}"`);
+            fs.writeFileSync("Cargo.toml", cargo);
+          '
+
+      - name: Build unsigned Windows NSIS installer
+        shell: bash
+        run: |
+          npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          mkdir -p dist-artifacts
+          cp target/release/bundle/nsis/*-setup.exe dist-artifacts/
+          ls -lh dist-artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist-artifacts/*
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android NDK & SDK components
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-36" "build-tools;36.0.0"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Install JS dependencies & stamp version
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          npm ci
+          node -e '
+            const fs = require("fs");
+            const v = process.env.RELEASE_VERSION;
+            for (const f of ["package.json", "src-tauri/tauri.conf.json"]) {
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              j.version = v;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+            }
+            let cargo = fs.readFileSync("Cargo.toml", "utf8");
+            cargo = cargo.replace(/^version = ".*"$/m, `version = "${v}"`);
+            fs.writeFileSync("Cargo.toml", cargo);
+          '
+
+      - name: Build unsigned Android release APK (aarch64)
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          export NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
+          test -d "$NDK_HOME" || (echo "Missing NDK directory: $NDK_HOME" && exit 1)
+          if [ ! -d src-tauri/gen/android ]; then
+            npx tauri android init --ci
+          fi
+          npx tauri android build --apk --target aarch64
+          mkdir -p dist-artifacts
+          APK_OUT="dist-artifacts/VidSize-${RELEASE_VERSION}-android-arm64.apk"
+          APK_SRC=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-release*.apk' | head -n 1)
+          test -n "$APK_SRC" || (echo "Missing built release APK" && exit 1)
+          cp "$APK_SRC" "$APK_OUT"
+          ls -lh dist-artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: dist-artifacts/*
+
+  publish:
+    needs: [prepare, build-linux, build-windows, build-android]
+    runs-on: ubuntu-latest
+    if: ${{ github.repository == 'PABLO-EXT0/VidSize' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish) }}
+    # Strict approval gate: pauses for PABLO-EXT0 Required Reviewer approval
+    # BEFORE any signing key or keystore secret is exposed to the runner.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android build-tools for APK signing
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "build-tools;36.0.0"
+
+      - name: Sign artifacts (Ed25519 minisign + Android keystore)
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "Missing TAURI_SIGNING_PRIVATE_KEY secret" >&2; exit 1; }
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 secret" >&2; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD secret" >&2; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS secret" >&2; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD secret" >&2; exit 1; }
+
+          mkdir -p final-release
+          find release-assets -type f -exec cp {} final-release/ \;
+
+          APPIMAGE_PATH=$(find final-release -maxdepth 1 -name '*.AppImage' | head -n1)
+          EXE_PATH=$(find final-release -maxdepth 1 -name '*-setup.exe' | head -n1)
+          APK_PATH=$(find final-release -maxdepth 1 -name '*-android-arm64.apk' | head -n1)
+
+          for found in "$APPIMAGE_PATH" "$EXE_PATH" "$APK_PATH"; do
+            if [ -z "$found" ]; then
+              echo "Refusing to sign: AppImage, setup.exe and APK must all be present" >&2
+              exit 1
+            fi
+          done
+
+          # 1) Sign Android APK with apksigner + verify + sha256
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          KEYSTORE_PATH="$RUNNER_TEMP/vidsize-release.jks"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+
+          ALIGNED_APK="$RUNNER_TEMP/vidsize-aligned.apk"
+          SIGNED_APK="$RUNNER_TEMP/vidsize-signed.apk"
+          "$TOOLS/zipalign" -f -p 4 "$APK_PATH" "$ALIGNED_APK"
+          "$TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+            --key-pass "env:ANDROID_KEY_PASSWORD" \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          mv "$SIGNED_APK" "$APK_PATH"
+          rm -f "$ALIGNED_APK" "$KEYSTORE_PATH"
+
+          "$TOOLS/apksigner" verify "$APK_PATH"
+          "$TOOLS/aapt2" dump badging "$APK_PATH" > "$RUNNER_TEMP/vidsize-badging.txt"
+          grep -F "package: name='com.vidsize.app' " "$RUNNER_TEMP/vidsize-badging.txt"
+          grep -F "versionName='$RELEASE_VERSION'" "$RUNNER_TEMP/vidsize-badging.txt"
+
+          APK_NAME=$(basename "$APK_PATH")
+          (cd final-release && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+
+          # 2) Sign Linux AppImage, Windows setup.exe, and Android APK with Ed25519 minisign
+          SIGNER_PW_ARGS=()
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+            SIGNER_PW_ARGS=(--password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
+          fi
+          for artifact in "$APPIMAGE_PATH" "$EXE_PATH" "$APK_PATH"; do
+            rm -f "${artifact}.sig"
+            npx --yes @tauri-apps/cli@^2 signer sign "${SIGNER_PW_ARGS[@]}" "$artifact"
+            test -s "${artifact}.sig"
+          done
+
+          ls -lh final-release/
+
+      - name: Generate unified latest.json & publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          NOTES_TEXT=$(cat final-release/release-notes.txt 2>/dev/null || echo "VidSize ${RELEASE_TAG}")
+          rm -f final-release/release-notes.txt
+
+          APPIMAGE_PATH=$(find final-release -maxdepth 1 -name '*.AppImage' | head -n1)
+          APPIMAGE_SIG_PATH="${APPIMAGE_PATH}.sig"
+          EXE_PATH=$(find final-release -maxdepth 1 -name '*-setup.exe' | head -n1)
+          EXE_SIG_PATH="${EXE_PATH}.sig"
+          APK_PATH=$(find final-release -maxdepth 1 -name '*-android-arm64.apk' | head -n1)
+          APK_SIG_PATH="${APK_PATH}.sig"
+          APK_SHA_PATH="${APK_PATH}.sha256"
+
+          for found in "$APPIMAGE_PATH" "$EXE_PATH" "$APK_PATH" "$APPIMAGE_SIG_PATH" "$EXE_SIG_PATH" "$APK_SIG_PATH" "$APK_SHA_PATH"; do
+            if [ -z "$found" ] || [ ! -s "$found" ]; then
+              echo "Refusing to publish: missing or empty asset $found" >&2
+              exit 1
+            fi
+          done
+
+          APPIMAGE_NAME=$(basename "$APPIMAGE_PATH")
+          EXE_NAME=$(basename "$EXE_PATH")
+          APK_NAME=$(basename "$APK_PATH")
+
+          APPIMAGE_SIG=$(cat "$APPIMAGE_SIG_PATH")
+          EXE_SIG=$(cat "$EXE_SIG_PATH")
+          APK_SIG=$(cat "$APK_SIG_PATH")
+          APK_SHA=$(awk '{print $1}' "$APK_SHA_PATH")
+          BASE_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}"
+          PUB_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          export NOTES_TEXT APPIMAGE_NAME APPIMAGE_SIG EXE_NAME EXE_SIG APK_NAME APK_SIG APK_SHA BASE_URL PUB_DATE
+
+          node -e '
+            const fs = require("fs");
+            const req = (k) => {
+              const v = process.env[k];
+              if (typeof v !== "string" || !v.trim()) {
+                throw new Error(`Missing or empty env var for latest.json: ${k}`);
+              }
+              return v;
+            };
+            const data = {
+              version: req("RELEASE_VERSION"),
+              notes: process.env.NOTES_TEXT || "",
+              pub_date: req("PUB_DATE"),
+              platforms: {
+                "linux-x86_64": {
+                  url: `${req("BASE_URL")}/${req("APPIMAGE_NAME")}`,
+                  signature: req("APPIMAGE_SIG"),
+                },
+                "windows-x86_64": {
+                  url: `${req("BASE_URL")}/${req("EXE_NAME")}`,
+                  signature: req("EXE_SIG"),
+                },
+                "android-aarch64": {
+                  url: `${req("BASE_URL")}/${req("APK_NAME")}`,
+                  signature: req("APK_SIG"),
+                  sha256: req("APK_SHA"),
+                },
+              },
+            };
+            fs.writeFileSync("final-release/latest.json", JSON.stringify(data, null, 2) + "\n");
+          '
+          cat final-release/latest.json
+
+          echo "$NOTES_TEXT" > "$RUNNER_TEMP/notes.md"
+          gh release create "$RELEASE_TAG" final-release/* \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
+            --title "VidSize ${RELEASE_VERSION}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest
+
+          CHANNEL_TAG=vidsize-channel
+          if gh release view "$CHANNEL_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            test "$(gh release view "$CHANNEL_TAG" --repo "$REPO" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)')" = true
+            gh release upload "$CHANNEL_TAG" final-release/latest.json --repo "$REPO" --clobber
+          else
+            gh release create "$CHANNEL_TAG" final-release/latest.json \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --title "VidSize update channel" \
+              --notes "Updater metadata only. Download installers from a versioned VidSize release." \
+              --prerelease --latest=false
+          fi
+
+      - name: Verify both update feeds serve this release
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          check_feed() {
+            local url="$1"
+            local out="$RUNNER_TEMP/feed.json"
+            for attempt in 1 2 3 4 5; do
+              if curl -fsSL "$url" -o "$out" && python3 -I - "$out" "$RELEASE_VERSION" "$url" <<'PY'
+          import json, sys
+          path, version, url = sys.argv[1:4]
+          with open(path, encoding="utf-8") as fh:
+              data = json.load(fh)
+          if data.get("version") != version:
+              sys.exit(f"{url}: version {data.get('version')!r} != {version!r}")
+          for platform in ("linux-x86_64", "windows-x86_64", "android-aarch64"):
+              entry = data["platforms"][platform]
+              if f"/vidsize-v{version}/" not in entry["url"]:
+                  sys.exit(f"{url}: {platform} url lacks /vidsize-v{version}/: {entry['url']}")
+              if not entry.get("signature", "").strip():
+                  sys.exit(f"{url}: {platform} missing Ed25519 signature")
+          if not data["platforms"]["android-aarch64"].get("sha256", "").strip():
+              sys.exit(f"{url}: android-aarch64 missing sha256")
+          print(f"OK {url} serves {version}")
+          PY
+              then
+                return 0
+              fi
+              echo "Attempt $attempt failed for $url; retrying in 10s" >&2
+              sleep 10
+            done
+            echo "Feed check failed: $url" >&2
+            return 1
+          }
+          check_feed "https://github.com/${REPO}/releases/latest/download/latest.json"
+          check_feed "https://github.com/${REPO}/releases/download/vidsize-channel/latest.json"

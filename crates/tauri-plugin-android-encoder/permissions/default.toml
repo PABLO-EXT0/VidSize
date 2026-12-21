@@ -1,0 +1,11 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Default permissions for the Android hardware video encoder plugin."
+permissions = [
+    "allow-probe-video",
+    "allow-compress-video",
+    "allow-cancel-compression",
+    "allow-get-supported-encoders",
+    "allow-install-verified-apk",
+]
