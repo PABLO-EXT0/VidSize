@@ -93,6 +93,14 @@ jobs:
       - name: Fetch FFmpeg sidecar binaries
         run: bash scripts/fetch-ffmpeg-sidecars.sh
 
+      - name: Put the same FFmpeg on PATH for the tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg-bin"
+          for tool in ffmpeg ffprobe; do
+            cp "src-tauri/binaries/vidsize-${tool}-x86_64-unknown-linux-gnu" "$RUNNER_TEMP/ffmpeg-bin/${tool}"
+          done
+          echo "$RUNNER_TEMP/ffmpeg-bin" >> "$GITHUB_PATH"
+
       - name: Install JS dependencies & stamp version
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -120,7 +128,9 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          npx tauri build --bundles appimage,deb --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          npx tauri build --bundles appimage,deb \
+            --config src-tauri/tauri.bundle.conf.json \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
           APPIMAGE_PATH=$(ls target/release/bundle/appimage/*.AppImage | head -n 1)
           ABS_APPIMAGE_PATH=$(readlink -f "$APPIMAGE_PATH")
@@ -129,6 +139,13 @@ jobs:
           mkdir -p /tmp/vidsize-appimage-repack
           (cd /tmp/vidsize-appimage-repack && APPIMAGE_EXTRACT_AND_RUN=1 "$ABS_APPIMAGE_PATH" --appimage-extract >/dev/null)
           patchelf --remove-rpath /tmp/vidsize-appimage-repack/squashfs-root/usr/bin/vidsize
+
+          # linuxdeploy rewrites every program in usr/bin (patchelf, strip). FFmpeg
+          # is a static build that needs none of that, so put the originals back.
+          for tool in ffmpeg ffprobe; do
+            cp "src-tauri/binaries/vidsize-${tool}-x86_64-unknown-linux-gnu" \
+              "/tmp/vidsize-appimage-repack/squashfs-root/usr/bin/vidsize-${tool}"
+          done
 
           cat <<'EOF' > /tmp/vidsize-appimage-repack/squashfs-root/AppRun
           #! /usr/bin/env bash
@@ -168,6 +185,25 @@ jobs:
           cp target/release/bundle/appimage/*.AppImage dist-artifacts/
           cp target/release/bundle/deb/*.deb dist-artifacts/
           ls -lh dist-artifacts/
+
+      - name: Check the deb and AppImage contain a working FFmpeg
+        run: |
+          set -euo pipefail
+          DEB=$(readlink -f "$(ls dist-artifacts/*.deb | head -n 1)")
+          APPIMAGE=$(readlink -f "$(ls dist-artifacts/*.AppImage | head -n 1)")
+          WORK=$(mktemp -d)
+          dpkg -x "$DEB" "$WORK/deb"
+          mkdir "$WORK/appimage"
+          (cd "$WORK/appimage" && "$APPIMAGE" --appimage-extract >/dev/null)
+
+          for root in "$WORK/deb" "$WORK/appimage/squashfs-root"; do
+            test -x "$root/usr/bin/vidsize"
+            for tool in ffmpeg ffprobe; do
+              cmp "$root/usr/bin/vidsize-${tool}" "src-tauri/binaries/vidsize-${tool}-x86_64-unknown-linux-gnu"
+              "$root/usr/bin/vidsize-${tool}" -version
+            done
+          done
+          rm -rf "$WORK"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -217,10 +253,26 @@ jobs:
       - name: Build unsigned Windows NSIS installer
         shell: bash
         run: |
-          npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          npx tauri build --bundles nsis \
+            --config src-tauri/tauri.bundle.conf.json \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
           mkdir -p dist-artifacts
           cp target/release/bundle/nsis/*-setup.exe dist-artifacts/
           ls -lh dist-artifacts/
+
+      - name: Check the installer puts a working FFmpeg beside the app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = (Get-ChildItem dist-artifacts/*-setup.exe | Select-Object -First 1).FullName
+          $dir = Join-Path $env:RUNNER_TEMP "vidsize-install"
+          $install = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$dir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir "vidsize.exe"))) { throw "vidsize.exe was not installed" }
+          foreach ($tool in "vidsize-ffmpeg.exe", "vidsize-ffprobe.exe") {
+            & (Join-Path $dir $tool) -version
+            if ($LASTEXITCODE -ne 0) { throw "$tool did not run" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
