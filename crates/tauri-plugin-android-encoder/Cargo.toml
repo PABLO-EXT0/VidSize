@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-android-encoder"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+links = "tauri-plugin-android-encoder"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
