@@ -287,7 +287,8 @@ export const usePress = create<State>((set, get) => {
 
         const bad = results.filter((r) => r.error);
         if (bad.length === 1) {
-          const name = bad[0].path.split(/[/\\]/).pop();
+          // A phone's picker hands over an address, which ends in a number and not a name.
+          const name = bad[0].path.startsWith("content:") ? "That video" : bad[0].path.split(/[/\\]/).pop();
           get().say(`${name}: ${bad[0].error}`, true);
         } else if (bad.length) get().say(`${bad.length} files could not be opened as videos`, true);
         else if (!results.length) get().say("There are no videos in there", true);

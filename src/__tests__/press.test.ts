@@ -92,6 +92,8 @@ describe("adding", () => {
     expect(s().jobs.map((j) => j.media.path)).toEqual(["/v/a.mp4", "/v/b.mp4"]);
     await s().addPaths(["/v/nope.txt"]);
     expect(s().toast).toMatchObject({ bad: true, text: "nope.txt: Not a video" });
+    await s().addPaths(["content://media/picker/0/1000001234"]);
+    expect(s().toast?.text).toBe("That video: Not a video");
   });
   it("starts at the usual size, or the smallest that looks right", async () => {
     await s().addPaths(["/v/a.mp4", "/v/thin.mp4", "/v/squeezed.mp4"]);

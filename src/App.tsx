@@ -7,7 +7,7 @@ import { Shelf } from "./ui/Shelf";
 const VIEWS: Record<View, string> = { press: "Press", shelf: "Shelf", settings: "Settings" };
 
 export default function App() {
-  const { view, go, toast, dragging, update, caps, pickVideos, pickFolder } = usePress();
+  const { view, go, toast, adding, dragging, update, caps, pickVideos, pickFolder } = usePress();
   const tabs = (Object.keys(VIEWS) as View[]).map((v) => (
     <button
       key={v}
@@ -36,7 +36,7 @@ export default function App() {
           )}
           <button type="button" className="pill" onClick={() => void pickVideos()}>
             <Icon name="plus" />
-            Add videos
+            {adding > 0 ? "Adding…" : "Add videos"}
           </button>
         </div>
       </header>
