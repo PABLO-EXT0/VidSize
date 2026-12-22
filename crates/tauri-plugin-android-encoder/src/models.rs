@@ -1,168 +1,168 @@
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
+//! What goes to and from the Kotlin side. Field names match its argument classes.
+
+use serde::{Deserialize, Serialize, Serializer};
+use tauri::ipc::Channel;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("unsupported platform: {0}")]
-    UnsupportedPlatform(String),
+    #[error("This only works on Android")]
+    UnsupportedPlatform,
 
-    #[error("invalid argument: {0}")]
-    InvalidArgument(String),
-
-    #[error("encoder plugin error: {0}")]
-    Plugin(String),
-
+    /// The message is the plain sentence the Kotlin side rejected with.
     #[cfg(mobile)]
     #[error(transparent)]
     PluginInvoke(#[from] tauri::plugin::mobile::PluginInvokeError),
-
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-
-    #[error(transparent)]
-    SerdeJson(#[from] serde_json::Error),
 }
 
 impl Serialize for Error {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(self.to_string().as_ref())
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AudioMode {
-    Keep,
-    Compress,
-    Mute,
-}
-
-impl Default for AudioMode {
-    fn default() -> Self {
-        Self::Keep
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeVideoRequest {
+    /// A `content://` or `file://` URI, or a plain path.
     pub path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Width and height are as displayed, so an upright video is taller than wide.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct VideoMetadata {
-    pub path: String,
     pub file_name: String,
     pub width: u32,
     pub height: u32,
     pub duration_sec: f64,
-    pub bitrate_bps: u64,
-    pub codec: String,
-    pub rotation: i32,
     pub size_bytes: u64,
-    #[serde(default)]
+    pub bitrate_bps: u64,
     pub fps: f64,
-    #[serde(default)]
+    /// Short name such as `hevc`, `h264` or `vp9`.
+    pub video_codec: String,
+    pub is_10bit: bool,
+    pub is_hdr: bool,
+    pub video_stream: u32,
     pub has_audio: bool,
-    #[serde(default)]
     pub audio_codec: Option<String>,
-    #[serde(default)]
     pub audio_bitrate_bps: Option<u64>,
+    pub audio_channels: u32,
+    pub audio_tracks: u32,
+    pub subtitle_tracks: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractFramesRequest {
+    pub path: String,
+    pub at_sec: Vec<f64>,
+    /// Scale to exactly this width.
+    pub width: Option<u32>,
+    /// With `width`, also to exactly this height.
+    pub height: Option<u32>,
+    /// Or make the picture no taller than this.
+    pub max_height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExtractFramesResponse {
+    /// JPEG data URLs, one for each time asked for.
+    pub frames: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompressVideoRequest {
     pub job_id: String,
     pub input_path: String,
-    #[serde(default)]
-    pub codec: Option<String>,
-    #[serde(default)]
-    pub target_bitrate_bps: Option<u64>,
-    #[serde(default)]
-    pub target_height: Option<u32>,
-    #[serde(default)]
-    pub trim_start_sec: Option<f64>,
-    #[serde(default)]
-    pub trim_end_sec: Option<f64>,
-    #[serde(default)]
-    pub audio_mode: Option<AudioMode>,
-    #[serde(default)]
-    pub output_name: Option<String>,
+    /// A plain file path. Nothing is put in the gallery until `publish_video`.
+    pub output_path: String,
+    /// `hevc`, `h264` or `av1`.
+    pub codec: String,
+    pub video_bitrate_bps: u64,
+    /// New displayed size, when the picture is to be shrunk.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub start_sec: Option<f64>,
+    pub end_sec: Option<f64>,
+    /// `keep`, `aac` (encode the sound again) or `mute`.
+    pub audio: String,
+    /// For HDR sources: `keep`, `tonemap` or `ignore`.
+    pub hdr: Option<String>,
+    /// Receives `{ "progress": 0.0..1.0 }`.
+    pub on_progress: Option<Channel<serde_json::Value>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompressVideoResponse {
-    pub job_id: String,
-    pub output_uri: String,
-    pub output_path: String,
-    pub output_size_bytes: u64,
-    pub duration_sec: f64,
-    pub width: u32,
-    pub height: u32,
-    pub codec: String,
+    pub size_bytes: u64,
+    /// Short name of the codec actually used, which may not be the one asked for.
+    pub video_codec: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CancelCompressionRequest {
     pub job_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CancelCompressionResponse {
-    pub job_id: String,
-    pub cancelled: bool,
+pub struct PublishVideoRequest {
+    pub path: String,
+    pub display_name: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishVideoResponse {
+    pub uri: String,
+    pub size_bytes: u64,
+}
+
+/// Takes back a video that `publish_video` saved.
+#[derive(Debug, Clone, Serialize)]
+pub struct DiscardVideoRequest {
+    pub uri: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenVideoRequest {
+    pub uri: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KeepAwakeRequest {
+    pub on: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupportedEncoder {
-    pub name: String,
     pub mime_type: String,
     pub is_hardware: bool,
-    #[serde(default)]
-    pub max_width: Option<u32>,
-    #[serde(default)]
-    pub max_height: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupportedEncodersResponse {
-    pub has_hevc: bool,
-    pub has_h264: bool,
-    pub has_av1: bool,
-    #[serde(default)]
     pub encoders: Vec<SupportedEncoder>,
+    /// This Android version can turn HDR into ordinary colour.
+    pub can_tonemap: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallVerifiedApkRequest {
     pub apk_path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Deserialize)]
 pub struct InstallVerifiedApkResponse {
     pub launched: bool,
     pub message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompressionProgressEvent {
-    pub job_id: String,
-    pub progress_pct: f64,
-    pub state: String,
-    pub elapsed_ms: u64,
 }

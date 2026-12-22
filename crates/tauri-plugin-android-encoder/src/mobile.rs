@@ -5,9 +5,21 @@ use tauri::{
 };
 
 use crate::models::{
-    CancelCompressionRequest, CancelCompressionResponse, CompressVideoRequest,
-    CompressVideoResponse, InstallVerifiedApkRequest, InstallVerifiedApkResponse,
-    ProbeVideoRequest, Result, SupportedEncodersResponse, VideoMetadata,
+    CancelCompressionRequest,
+    CompressVideoRequest,
+    CompressVideoResponse,
+    DiscardVideoRequest,
+    ExtractFramesRequest,
+    ExtractFramesResponse,
+    InstallVerifiedApkRequest,
+    InstallVerifiedApkResponse,
+    KeepAwakeRequest,
+    OpenVideoRequest,
+    ProbeVideoRequest,
+    PublishVideoRequest,
+    PublishVideoResponse,
+    SupportedEncodersResponse,
+    VideoMetadata, Result,
 };
 
 #[cfg(target_os = "android")]
@@ -24,43 +36,51 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     Ok(AndroidEncoder(handle))
 }
 
-/// Mobile implementation delegating to the native Android Media3 plugin.
+/// Calls into the Kotlin plugin. None of these hold up a thread while they wait.
 pub struct AndroidEncoder<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> AndroidEncoder<R> {
-    pub fn probe_video(&self, payload: ProbeVideoRequest) -> Result<VideoMetadata> {
-        self.0
-            .run_mobile_plugin("probeVideo", payload)
-            .map_err(Into::into)
+    pub async fn get_supported_encoders(&self) -> Result<SupportedEncodersResponse> {
+        Ok(self.0.run_mobile_plugin_async("getSupportedEncoders", ()).await?)
     }
 
-    pub fn compress_video(&self, payload: CompressVideoRequest) -> Result<CompressVideoResponse> {
-        self.0
-            .run_mobile_plugin("compressVideo", payload)
-            .map_err(Into::into)
+    pub async fn probe_video(&self, payload: ProbeVideoRequest) -> Result<VideoMetadata> {
+        Ok(self.0.run_mobile_plugin_async("probeVideo", payload).await?)
     }
 
-    pub fn cancel_compression(
-        &self,
-        payload: CancelCompressionRequest,
-    ) -> Result<CancelCompressionResponse> {
-        self.0
-            .run_mobile_plugin("cancelCompression", payload)
-            .map_err(Into::into)
+    pub async fn extract_frames(&self, payload: ExtractFramesRequest) -> Result<ExtractFramesResponse> {
+        Ok(self.0.run_mobile_plugin_async("extractFrames", payload).await?)
     }
 
-    pub fn get_supported_encoders(&self) -> Result<SupportedEncodersResponse> {
-        self.0
-            .run_mobile_plugin("getSupportedEncoders", ())
-            .map_err(Into::into)
+    pub async fn compress_video(&self, payload: CompressVideoRequest) -> Result<CompressVideoResponse> {
+        Ok(self.0.run_mobile_plugin_async("compressVideo", payload).await?)
     }
 
-    pub fn install_verified_apk(
-        &self,
-        payload: InstallVerifiedApkRequest,
-    ) -> Result<InstallVerifiedApkResponse> {
-        self.0
-            .run_mobile_plugin("installVerifiedApk", payload)
-            .map_err(Into::into)
+    pub async fn cancel_compression(&self, payload: CancelCompressionRequest) -> Result<()> {
+        self.0.run_mobile_plugin_async::<serde_json::Value>("cancelCompression", payload).await?;
+        Ok(())
+    }
+
+    pub async fn publish_video(&self, payload: PublishVideoRequest) -> Result<PublishVideoResponse> {
+        Ok(self.0.run_mobile_plugin_async("publishVideo", payload).await?)
+    }
+
+    pub async fn discard_video(&self, payload: DiscardVideoRequest) -> Result<()> {
+        self.0.run_mobile_plugin_async::<serde_json::Value>("discardVideo", payload).await?;
+        Ok(())
+    }
+
+    pub async fn open_video(&self, payload: OpenVideoRequest) -> Result<()> {
+        self.0.run_mobile_plugin_async::<serde_json::Value>("openVideo", payload).await?;
+        Ok(())
+    }
+
+    pub async fn keep_awake(&self, payload: KeepAwakeRequest) -> Result<()> {
+        self.0.run_mobile_plugin_async::<serde_json::Value>("keepAwake", payload).await?;
+        Ok(())
+    }
+
+    pub async fn install_verified_apk(&self, payload: InstallVerifiedApkRequest) -> Result<InstallVerifiedApkResponse> {
+        Ok(self.0.run_mobile_plugin_async("installVerifiedApk", payload).await?)
     }
 }

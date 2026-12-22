@@ -295,70 +295,10 @@
       "type": "string",
       "oneOf": [
         {
-          "description": "Enables the cancel_compression command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-cancel-compression",
-          "markdownDescription": "Enables the cancel_compression command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the cancel_compression command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-cancel-compression",
-          "markdownDescription": "Denies the cancel_compression command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the compress_video command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-compress-video",
-          "markdownDescription": "Enables the compress_video command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the compress_video command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-compress-video",
-          "markdownDescription": "Denies the compress_video command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the get_supported_encoders command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-get-supported-encoders",
-          "markdownDescription": "Enables the get_supported_encoders command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the get_supported_encoders command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-get-supported-encoders",
-          "markdownDescription": "Denies the get_supported_encoders command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the install_verified_apk command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-install-verified-apk",
-          "markdownDescription": "Enables the install_verified_apk command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the install_verified_apk command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-install-verified-apk",
-          "markdownDescription": "Denies the install_verified_apk command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the probe_video command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-probe-video",
-          "markdownDescription": "Enables the probe_video command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the probe_video command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-probe-video",
-          "markdownDescription": "Denies the probe_video command without any pre-configured scope."
-        },
-        {
-          "description": "Default permissions for the Android hardware video encoder plugin.\n#### This default permission set includes:\n\n- `allow-probe-video`\n- `allow-compress-video`\n- `allow-cancel-compression`\n- `allow-get-supported-encoders`\n- `allow-install-verified-apk`",
+          "description": "Nothing: the interface reaches the phone only through the app's own commands.",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the Android hardware video encoder plugin.\n#### This default permission set includes:\n\n- `allow-probe-video`\n- `allow-compress-video`\n- `allow-cancel-compression`\n- `allow-get-supported-encoders`\n- `allow-install-verified-apk`"
+          "markdownDescription": "Nothing: the interface reaches the phone only through the app's own commands."
         }
       ]
     }
