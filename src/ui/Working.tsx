@@ -7,6 +7,7 @@ import { isBusy, usePress } from "../store/press";
  */
 export function Working() {
   const jobs = usePress((s) => s.jobs);
+  const held = usePress((s) => s.held);
   const busy = jobs.filter(isBusy);
   const job = busy.find((j) => j.state === "compressing") ?? busy[0];
   if (!job) return null;
@@ -22,7 +23,7 @@ export function Working() {
     >
       <b>{job.media.file_name}</b>
       {more > 0 && <span>+{more} more</span>}
-      <em>{job.state === "paused" ? "Paused" : job.state === "queued" ? "Waiting" : `${Math.floor(job.progress)}%`}</em>
+      <em>{job.state === "paused" || (held && job.state === "queued") ? "Paused" : job.state === "queued" ? "Waiting" : `${Math.floor(job.progress)}%`}</em>
       <i style={{ width: `${job.progress}%` }} />
     </button>
   );
