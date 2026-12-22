@@ -106,7 +106,31 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onResume(activity: AppCompatActivity) {
         screen = activity
+        transcoder.reopen()
         applyKeepScreenOn()
+    }
+
+    // Closing the app must not leave the hardware encoder running.
+    override fun onDestroy(activity: AppCompatActivity) {
+        if (!activity.isChangingConfigurations) closeEncoder()
+    }
+
+    private fun closeEncoder() {
+        transcoder.close()
+        activity.applicationContext.stopService(Intent(activity, CloseWatcher::class.java))
+    }
+
+    /** Swiping the app away does not always destroy the activity first, so a service listens too. */
+    private fun watchForSwipeAway(busy: Boolean) {
+        val context = activity.applicationContext
+        val watcher = Intent(context, CloseWatcher::class.java)
+        if (busy) {
+            CloseWatcher.onSwipedAway = ::closeEncoder
+            // Android refuses this while the app is in the background; onDestroy still covers closing.
+            runCatching { context.startService(watcher) }
+        } else {
+            context.stopService(watcher)
+        }
     }
 
     private fun applyKeepScreenOn() {
@@ -286,7 +310,10 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun keepAwake(invoke: Invoke) {
         keepScreenOn = invoke.parseArgs(KeepAwakeArgs::class.java).on
-        screen.runOnUiThread { applyKeepScreenOn() }
+        screen.runOnUiThread {
+            applyKeepScreenOn()
+            watchForSwipeAway(keepScreenOn)
+        }
         invoke.resolve(JSObject())
     }
 

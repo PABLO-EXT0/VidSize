@@ -128,6 +128,23 @@ class Media3TranscoderTest {
     }
 
     @Test
+    fun closingStopsTheEncodeAndStartsNoMore() {
+        val running = File(folder, "running.mp4")
+        val result = compress(params(running)) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { transcoder.close() }
+        }
+        assertEquals("Cancelled", result.exceptionOrNull()?.message)
+        assertFalse(running.exists())
+
+        val next = File(folder, "next.mp4")
+        assertTrue(compress(params(next)).isFailure)
+        assertFalse(next.exists())
+
+        transcoder.reopen()
+        compress(params(next)).getOrThrow()
+    }
+
+    @Test
     fun rubbishIsAnError() {
         val rubbish = File(folder, "rubbish.mp4").apply { writeBytes(ByteArray(200_000).also { Random(1).nextBytes(it) }) }
         assertThrows(VideoException::class.java) { transcoder.probe(rubbish.path) }
