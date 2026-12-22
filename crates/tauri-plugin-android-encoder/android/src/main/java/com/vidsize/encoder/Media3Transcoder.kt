@@ -105,6 +105,9 @@ class Media3Transcoder(private val context: Context) {
     /** Touched only on the main thread. */
     private val jobs = HashMap<String, Job>()
 
+    /** Set while the app is closing, so the queue cannot start the next video. */
+    private var closed = false
+
     fun supportedEncoders(): List<Encoder> {
         val wanted = setOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264, MimeTypes.VIDEO_AV1)
         return MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
@@ -296,6 +299,10 @@ class Media3Transcoder(private val context: Context) {
     fun compress(params: CompressParams, onProgress: (Double) -> Unit, onDone: (Result<Compressed>) -> Unit) {
         onMain {
             val output = File(params.outputPath)
+            if (closed) {
+                onDone(Result.failure(VideoException("Cancelled")))
+                return@onMain
+            }
             try {
                 start(params, output, onProgress, onDone)
             } catch (e: Exception) {
@@ -415,6 +422,17 @@ class Media3Transcoder(private val context: Context) {
             }
         }
     }
+
+    /**
+     * Stops every job and releases the phone's encoder before returning. Main thread
+     * only: the process may be gone as soon as the caller is done.
+     */
+    fun close() {
+        closed = true
+        jobs.keys.toList().forEach { cancel(it) }
+    }
+
+    fun reopen() = onMain { closed = false }
 
     private fun explain(error: ExportException): String {
         val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
