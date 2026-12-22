@@ -1,0 +1,118 @@
+// Everything the interface asks of the app. In a plain browser (npm run dev)
+// a stand-in answers instead, so screens can be worked on without Tauri.
+import type {
+  AppSettings,
+  EnqueueRequest,
+  HardwareCaps,
+  HistoryRecord,
+  JobOptions,
+  JobProgressEvent,
+  JobStatusEvent,
+  LifetimeStats,
+  MediaInfo,
+  PreviewFrames,
+  ProbeResult,
+  UpdateInfo,
+} from "../types/vidsize";
+
+export interface Handlers {
+  onStatus: (event: JobStatusEvent) => void;
+  onProgress: (event: JobProgressEvent) => void;
+  /** Files dragged over the window, let go, or dragged away. */
+  onDrag: (state: "over" | "gone", dropped?: string[]) => void;
+}
+
+export interface Api {
+  caps(): Promise<HardwareCaps>;
+  version(): Promise<string>;
+  probe(paths: string[]): Promise<ProbeResult[]>;
+  frames(media: MediaInfo, at: number[], height: number): Promise<string[]>;
+  preview(media: MediaInfo, options: JobOptions, at: number): Promise<PreviewFrames>;
+  enqueue(jobs: EnqueueRequest[]): Promise<void>;
+  pause(id: string): Promise<void>;
+  resume(id: string): Promise<void>;
+  cancel(id: string): Promise<void>;
+  history(): Promise<HistoryRecord[]>;
+  clearHistory(): Promise<void>;
+  stats(): Promise<LifetimeStats>;
+  settings(): Promise<AppSettings>;
+  saveSettings(settings: AppSettings): Promise<void>;
+  showFile(path: string): Promise<void>;
+  checkUpdates(): Promise<UpdateInfo>;
+  installUpdate(): Promise<void>;
+  openPage(url: string): Promise<void>;
+  /** Both return null when the person closes the picker. */
+  pickVideos(): Promise<string[] | null>;
+  pickFolder(): Promise<string | null>;
+  listen(handlers: Handlers): Promise<void>;
+}
+
+const VIDEO_EXTENSIONS = [
+  "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "mxf", "vob",
+];
+
+async function tauriApi(): Promise<Api> {
+  const [{ invoke }, { listen }, { getCurrentWebview }, { getVersion }, { open }, { openUrl }] = await Promise.all([
+    import("@tauri-apps/api/core"),
+    import("@tauri-apps/api/event"),
+    import("@tauri-apps/api/webview"),
+    import("@tauri-apps/api/app"),
+    import("@tauri-apps/plugin-dialog"),
+    import("@tauri-apps/plugin-opener"),
+  ]);
+  return {
+    caps: () => invoke("get_hardware_caps"),
+    version: getVersion,
+    probe: (paths) => invoke("probe_files", { paths }),
+    frames: (media, at, height) => invoke("get_frames", { media, at, height }),
+    preview: (media, options, at) => invoke("get_preview", { media, options, at }),
+    enqueue: (jobs) => invoke("enqueue_jobs", { jobs }),
+    pause: (jobId) => invoke("pause_job", { jobId }),
+    resume: (jobId) => invoke("resume_job", { jobId }),
+    cancel: (jobId) => invoke("cancel_job", { jobId }),
+    history: () => invoke("get_history"),
+    clearHistory: () => invoke("clear_history"),
+    stats: () => invoke("get_stats"),
+    settings: () => invoke("get_settings"),
+    saveSettings: (settings) => invoke("save_settings", { settings }),
+    showFile: (path) => invoke("show_file", { path }),
+    checkUpdates: () => invoke("check_updates"),
+    installUpdate: () => invoke("install_update"),
+    openPage: (url) => openUrl(url),
+    pickVideos: () =>
+      open({
+        multiple: true,
+        pickerMode: "video",
+        title: "Add videos",
+        filters: [{ name: "Videos", extensions: [...VIDEO_EXTENSIONS, ...VIDEO_EXTENSIONS.map((e) => e.toUpperCase())] }],
+      }),
+    pickFolder: () => open({ directory: true }),
+    listen: async ({ onStatus, onProgress, onDrag }) => {
+      await Promise.all([
+        listen<JobStatusEvent>("job-status", (e) => onStatus(e.payload)),
+        listen<JobProgressEvent>("job-progress", (e) => onProgress(e.payload)),
+        getCurrentWebview().onDragDropEvent(({ payload }) => {
+          if (payload.type === "enter" || payload.type === "over") onDrag("over");
+          else onDrag("gone", payload.type === "drop" ? payload.paths : undefined);
+        }),
+      ]);
+    },
+  };
+}
+
+let current: Promise<Api> | null = null;
+
+export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export function api(): Promise<Api> {
+  current ??= isTauri() ? tauriApi() : import("./standIn").then((m) => m.standIn());
+  return current;
+}
+
+/** Lets tests supply their own. */
+export function useApi(replacement: Api): void {
+  current = Promise.resolve(replacement);
+}
+
+/** Rust sends plain strings; anything else is a bug worth showing as it is. */
+export const reason = (e: unknown): string => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));

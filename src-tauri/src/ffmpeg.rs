@@ -331,12 +331,18 @@ impl FfmpegEngine {
                 warnings = self.run_pass(args, &scratch.0, the_plan.duration_sec, control, &step).await?;
             }
             let size = std::fs::metadata(output).map(|m| m.len()).unwrap_or(0);
+            // A short clip gives the encoder little time to settle on its rate, and is quick to redo.
+            let limit = limit.or_else(|| {
+                (attempt == 0 && the_plan.duration_sec < 30.0).then_some(the_plan.output_bytes * 5 / 4)
+            });
             match limit {
                 Some(limit) if size > limit && attempt < 2 => {
                     let sound = the_plan.audio_bps as f64 * the_plan.duration_sec / 8.0;
                     let ratio = (limit as f64 - sound).max(1.0) / (size as f64 - sound).max(1.0);
                     let lower = (bps as f64 * ratio * 0.97) as u64;
-                    if lower < 50_000 {
+                    if lower < 50_000 && job.options.profile != Profile::Custom {
+                        return Ok(warnings);
+                    } else if lower < 50_000 {
                         return Err(fail("This clip cannot be made that small. Try a bigger size, a shorter clip or no sound."));
                     }
                     tracing::info!("{size} bytes is over the {limit} limit, trying again at {lower} bps");
