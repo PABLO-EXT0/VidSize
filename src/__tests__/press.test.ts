@@ -74,6 +74,8 @@ const fake = {
     paths.map((path) => ({ path, media: files[path] ?? null, error: files[path] ? null : "Not a video" })),
   enqueue: async (jobs) => void sent.push(...jobs),
   cancel: vi.fn(async () => {}),
+  pauseAll: vi.fn(async () => {}),
+  resumeAll: vi.fn(async () => {}),
   checkUpdates: async () => {
     throw "offline";
   },
@@ -201,6 +203,31 @@ describe("pressing", () => {
     s().remove(id);
     await vi.waitFor(() => expect(fake.cancel).toHaveBeenCalledWith(id));
     expect(s().jobs.some((j) => j.id === id)).toBe(false);
+  });
+});
+
+describe("pause all and start all", () => {
+  beforeEach(() => s().addPaths(["/v/a.mp4", "/v/b.mp4"]));
+  it("holds what is running and waiting, then carries on", async () => {
+    await s().press([job(0).id]);
+    event(job(0).id, "compressing");
+    on.onProgress({ job_id: job(0).id, progress_pct: 40, speed: null, eta_sec: null });
+    await s().pauseAll();
+    expect(s().held).toBe(true);
+    // A phone stops the video and puts it back in the line.
+    event(job(0).id, "queued");
+    expect(job(0)).toMatchObject({ state: "queued", progress: 0 });
+    await s().startAll();
+    expect(s().held).toBe(false);
+    expect(fake.resumeAll).toHaveBeenCalled();
+    // Start all also presses what had not been started.
+    expect(sent.map((j) => j.id)).toEqual([job(0).id, job(1).id]);
+  });
+  it("forgets the pause once nothing is left", async () => {
+    await s().press([job(0).id]);
+    await s().pauseAll();
+    event(job(0).id, "cancelled");
+    expect(s().held).toBe(false);
   });
 });
 

@@ -107,6 +107,8 @@ pub fn run() {
             commands::enqueue_jobs,
             commands::pause_job,
             commands::resume_job,
+            commands::pause_all_jobs,
+            commands::resume_all_jobs,
             commands::cancel_job,
             commands::get_history,
             commands::clear_history,

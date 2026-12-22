@@ -72,7 +72,7 @@ const Big = ({ size }: { size: number }) => {
 
 function Say(props: { job: Job; plan: Plan; onCompare: () => void; onOptions: () => void }) {
   const { job, plan } = props;
-  const { caps, ready, settings, press, togglePause, stop, reset, remove, showFile, fix } = usePress();
+  const { caps, ready, held, settings, press, togglePause, stop, reset, remove, showFile, fix } = usePress();
   const phone = caps.platform === "android";
   const warned = plan.guard !== "safe";
   const missing = ready && plan.encoder === null;
@@ -93,11 +93,11 @@ function Say(props: { job: Job; plan: Plan; onCompare: () => void; onOptions: ()
         <small>%</small>
       </>
     );
-    sum = progress(job);
+    sum = progress(job, held);
     mark = null;
     title = `Pressing to about ${bytes(plan.output_bytes)}`;
     why = [
-      `The ${encoderPlace(plan.encoder)} is on it.`,
+      held && job.state === "queued" ? "Press Start all to carry on." : `The ${encoderPlace(plan.encoder)} is on it.`,
       !phone && settings.delete_original_after_verify
         ? "The original stays until the new file checks out."
         : "The original stays where it is.",
@@ -236,8 +236,8 @@ const Offer = ({ onClick, children }: { onClick: () => void; children: ReactNode
   </button>
 );
 
-function progress(job: Job): string {
-  if (job.state === "paused") return "Paused";
+function progress(job: Job, held: boolean): string {
+  if (job.state === "paused" || (held && job.state === "queued")) return "Paused";
   if (job.state === "queued") return "Waiting for its turn";
   if (job.eta === null) return "Starting";
   return `${time(job.eta)} left${(job.speed ?? 0) >= 0.1 ? `, ${job.speed?.toFixed(1)}× speed` : ""}`;

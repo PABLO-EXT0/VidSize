@@ -117,6 +117,17 @@ pub async fn resume_job(state: State<'_, AppState>, job_id: String) -> Result<()
 }
 
 #[tauri::command]
+pub async fn pause_all_jobs(state: State<'_, AppState>) -> Result<(), String> {
+    let freeze = state.engine.caps().await.can_pause;
+    state.runner.hold_all(freeze)
+}
+
+#[tauri::command]
+pub async fn resume_all_jobs(state: State<'_, AppState>) -> Result<(), String> {
+    state.runner.resume_all()
+}
+
+#[tauri::command]
 pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
     state.runner.cancel(&job_id);
     Ok(())
