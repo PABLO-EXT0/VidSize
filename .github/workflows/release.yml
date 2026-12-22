@@ -32,7 +32,9 @@ jobs:
       - name: Compute release version and changelog
         id: meta
         run: |
-          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          # One more than what the update feed serves, so trial builds never use up a number.
+          CURRENT=$(curl -fsSL --retry 5 "https://github.com/${GITHUB_REPOSITORY}/releases/download/vidsize-channel/latest.json" | jq -er .version)
+          VERSION="${CURRENT%.*}.$((${CURRENT##*.} + 1))"
           TAG="vidsize-v${VERSION}"
           python3 -I - "$VERSION" <<'PY'
           import sys

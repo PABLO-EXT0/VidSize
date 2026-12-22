@@ -149,7 +149,7 @@ class Media3TranscoderTest {
             transcoder.discard(second.uri)
             assertThrows(VideoException::class.java) { transcoder.probe(second.uri) }
         } finally {
-            listOf(first, second).forEach { context.contentResolver.delete(Uri.parse(it.uri), null, null) }
+            transcoder.discard(first.uri)
         }
     }
 
