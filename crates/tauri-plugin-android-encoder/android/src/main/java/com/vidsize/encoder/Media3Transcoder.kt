@@ -86,6 +86,8 @@ data class Compressed(val sizeBytes: Long, val videoCodec: String)
 data class Published(val uri: String, val sizeBytes: Long)
 
 private const val DAMAGED = "This file is damaged or is not a video"
+private const val UNREADABLE =
+    "This phone could not open it. If it is stored online, download it first. Otherwise it may be damaged."
 private const val NO_VIDEO = "There is no video in this file"
 private const val GONE = "The file is no longer there"
 private const val NOT_ALLOWED = "VidSize is not allowed to open this file."
@@ -206,7 +208,9 @@ class Media3Transcoder(private val context: Context) {
         } catch (e: SecurityException) {
             throw VideoException(NOT_ALLOWED)
         } catch (e: Exception) {
-            throw VideoException(DAMAGED)
+            Log.w("VidSize", "probe", e)
+            // A cloud video that would not download ends up here too.
+            throw VideoException(if (uri.scheme == "content") UNREADABLE else DAMAGED)
         } finally {
             retriever.release()
             extractor.release()

@@ -24,6 +24,7 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 @InvokeArg
@@ -96,6 +97,8 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
 
     private val transcoder by lazy { Media3Transcoder(activity.applicationContext) }
     private val io = Executors.newFixedThreadPool(3)
+    // Adding videos never waits behind pictures being made or a big file being saved.
+    private val reader = Executors.newFixedThreadPool(2)
 
     // The plugin outlives its first activity, so it follows whichever one is showing.
     private var screen: Activity = activity
@@ -114,8 +117,8 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun inBackground(invoke: Invoke, work: () -> JSObject) {
-        io.execute {
+    private fun inBackground(invoke: Invoke, on: Executor = io, work: () -> JSObject) {
+        on.execute {
             try {
                 invoke.resolve(work())
             } catch (e: VideoException) {
@@ -146,7 +149,7 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun probeVideo(invoke: Invoke) {
         val args = invoke.parseArgs(ProbeVideoArgs::class.java)
-        inBackground(invoke) {
+        inBackground(invoke, reader) {
             val info = transcoder.probe(args.path)
             JSObject().apply {
                 put("fileName", info.fileName)
