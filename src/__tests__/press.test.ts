@@ -264,3 +264,17 @@ it("presses AV1 on the processor on a phone with no AV1 chip, and says so", () =
   expect(p.encoder).toBe("libaom-av1");
   expect(notes(p, true)[0]).toContain("video chip cannot");
 });
+
+it("deletes an original only when told to, and not if the system is told no", async () => {
+  const deleteOriginal = vi.fn(async () => false);
+  replaceApi({ ...fake, deleteOriginal });
+  await s().addPaths(["/v/a.mp4"]);
+  await s().press([job().id]);
+  event(job().id, "success", { output_path: "/v/a_small.mp4", output_size_bytes: 1000 });
+  expect(deleteOriginal).not.toHaveBeenCalled();
+  await s().deleteOriginal(job().id);
+  expect(job().output?.deletedOriginal).toBe(false);
+  deleteOriginal.mockResolvedValueOnce(true);
+  await s().deleteOriginal(job().id);
+  expect(job().output?.deletedOriginal).toBe(true);
+});

@@ -388,3 +388,34 @@ async fn stopping_everything_held_ends_the_pause() {
     bench.runner.cancel("c");
     bench.end_of("c").await;
 }
+
+#[tokio::test]
+async fn the_original_can_be_deleted_after_the_copy_is_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "160x120", 2);
+    let bench = bench(1);
+    assert!(bench.runner.delete_original("a").await.is_err(), "nothing has been pressed");
+
+    let done = bench.run(job("a", &source, options(Codec::H264)).await).await;
+    assert!(source.exists());
+    assert_eq!(bench.runner.delete_original("a").await, Ok(true));
+    assert!(!source.exists() && Path::new(&done.output_path.unwrap()).exists());
+    assert!(bench.history.get_history(1).unwrap()[0].deleted_original);
+    assert!(bench.runner.delete_original("a").await.is_err());
+}
+
+#[tokio::test]
+async fn the_original_is_kept_if_the_copy_is_gone_or_the_original_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "160x120", 2);
+    let bench = bench(1);
+    let done = bench.run(job("a", &source, options(Codec::H264)).await).await;
+    std::fs::remove_file(done.output_path.unwrap()).unwrap();
+    assert!(bench.runner.delete_original("a").await.is_err());
+    assert!(source.exists());
+
+    bench.run(job("b", &source, options(Codec::H264)).await).await;
+    std::fs::write(&source, b"something else now").unwrap();
+    assert!(bench.runner.delete_original("b").await.is_err());
+    assert!(source.exists());
+}

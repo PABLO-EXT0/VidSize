@@ -7,6 +7,8 @@ use crate::models::{
     CancelCompressionRequest,
     CompressVideoRequest,
     CompressVideoResponse,
+    DeleteOriginalRequest,
+    DeleteOriginalResponse,
     DiscardVideoRequest,
     ExtractFramesRequest,
     ExtractFramesResponse,
@@ -54,6 +56,10 @@ impl<R: Runtime> AndroidEncoder<R> {
     }
 
     pub async fn discard_video(&self, _payload: DiscardVideoRequest) -> Result<()> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub async fn delete_original(&self, _payload: DeleteOriginalRequest) -> Result<DeleteOriginalResponse> {
         Err(Error::UnsupportedPlatform)
     }
 
