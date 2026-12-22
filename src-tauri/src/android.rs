@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tauri::{ipc::Channel, AppHandle, Manager, Wry};
 use tauri_plugin_android_encoder::{
     AndroidEncoder, AndroidEncoderExt, CancelCompressionRequest, CompressVideoRequest, CompressVideoResponse,
-    DiscardVideoRequest, ExtractFramesRequest, KeepAwakeRequest, ProbeVideoRequest, PublishVideoRequest, VideoMetadata,
+    DeleteOriginalRequest, DiscardVideoRequest, ExtractFramesRequest, KeepAwakeRequest, ProbeVideoRequest, PublishVideoRequest, VideoMetadata,
 };
 use tokio::sync::{mpsc, OnceCell};
 use vidsize_core::{
@@ -274,7 +274,7 @@ impl AndroidEngine {
                 _ => format!("{}_mediacodec", encoded.video_codec),
             },
             note,
-            // Originals are never deleted on Android.
+            // Never deleted on its own on Android: the person asks for it afterwards.
             is_faithful: false,
         })
     }
@@ -349,6 +349,14 @@ impl Engine for AndroidEngine {
 
     fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>> {
         Box::pin(self.encode_job(job, control, on_progress))
+    }
+
+    fn remove_original<'a>(&'a self, path: &'a str, size_bytes: u64) -> Task<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let request = DeleteOriginalRequest { uri: path.into(), size_bytes };
+            let answer = self.plugin().delete_original(request).await.map_err(|e| e.to_string())?;
+            Ok(answer.deleted)
+        })
     }
 }
 

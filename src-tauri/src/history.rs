@@ -124,6 +124,16 @@ impl HistoryDb {
         Ok(())
     }
 
+    pub fn mark_original_deleted(&self, id: &str) -> Result<(), String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| "History DB lock poisoned".to_string())?;
+        conn.execute("UPDATE history SET deleted_original = 1 WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to update history record: {e}"))?;
+        Ok(())
+    }
+
     pub fn get_history(&self, limit: usize) -> Result<Vec<HistoryRecord>, String> {
         let conn = self
             .conn

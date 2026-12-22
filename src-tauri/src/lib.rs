@@ -108,6 +108,7 @@ pub fn run() {
             commands::pause_job,
             commands::resume_job,
             commands::cancel_job,
+            commands::delete_original,
             commands::get_history,
             commands::clear_history,
             commands::get_stats,

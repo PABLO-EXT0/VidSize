@@ -6,7 +6,7 @@ import type { Plan } from "../types/vidsize";
 import { Belt } from "./Belt";
 import { Compare } from "./Compare";
 import { Options } from "./Options";
-import { Icon, PHONE, useMedia } from "./parts";
+import { Dialog, Icon, PHONE, useMedia } from "./parts";
 import { createScene, type Pressed, type Scene } from "./scene";
 import { CODECS, notes, PROFILES, verdict } from "./words";
 
@@ -15,13 +15,14 @@ export function Press() {
   const job = jobs.find((j) => j.id === selected) ?? null;
   const [sheet, setSheet] = useState(false);
   const [comparing, setComparing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const plan = job && planOf(job, caps);
   return (
     <>
       <Stage job={job} plan={plan}>
         {job && plan ? (
           <>
-            <Say job={job} plan={plan} onCompare={() => setComparing(true)} onOptions={() => setSheet(true)} />
+            <Say job={job} plan={plan} onCompare={() => setComparing(true)} onDelete={() => setDeleting(true)} onOptions={() => setSheet(true)} />
             <Options job={job} open={sheet} onClose={() => setSheet(false)} />
           </>
         ) : (
@@ -30,6 +31,7 @@ export function Press() {
       </Stage>
       {jobs.length > 0 && <Belt />}
       {comparing && job && <Compare job={job} onClose={() => setComparing(false)} />}
+      {deleting && job?.output && plan && <KeepOne job={job} plan={plan} onClose={() => setDeleting(false)} />}
     </>
   );
 }
@@ -70,7 +72,7 @@ const Big = ({ size }: { size: number }) => {
   );
 };
 
-function Say(props: { job: Job; plan: Plan; onCompare: () => void; onOptions: () => void }) {
+function Say(props: { job: Job; plan: Plan; onCompare: () => void; onDelete: () => void; onOptions: () => void }) {
   const { job, plan } = props;
   const { caps, ready, settings, press, togglePause, stop, reset, remove, showFile, fix } = usePress();
   const phone = caps.platform === "android";
@@ -126,6 +128,7 @@ function Say(props: { job: Job; plan: Plan; onCompare: () => void; onOptions: ()
       deletedOriginal ? "The original was deleted." : "",
       note ?? "",
     ];
+    if (!deletedOriginal) offer = <Offer onClick={props.onDelete}>Delete original</Offer>;
     acts = (
       <>
         <button type="button" className="pill main" onClick={() => void showFile(path)}>
@@ -227,6 +230,52 @@ function Say(props: { job: Job; plan: Plan; onCompare: () => void; onOptions: ()
         </button>
       </div>
     </div>
+  );
+}
+
+/** The last question before only the new copy is left. */
+function KeepOne({ job, plan, onClose }: { job: Job; plan: Plan; onClose: () => void }) {
+  const { showFile, deleteOriginal } = usePress();
+  const [busy, setBusy] = useState(false);
+  const output = job.output as NonNullable<Job["output"]>;
+  const lost = [
+    plan.is_trimmed && "the parts you trimmed off",
+    job.media.has_audio && job.options.audio_mode === "mute" && "the sound",
+    plan.notes.includes("extra_audio_dropped") && "the extra sound tracks",
+    plan.notes.includes("subtitles_dropped") && "the subtitles",
+    plan.notes.includes("hdr_to_sdr") && "the HDR colours",
+  ].filter(Boolean);
+  const remove = async () => {
+    setBusy(true);
+    await deleteOriginal(job.id);
+    onClose();
+  };
+  return (
+    <Dialog label="Delete the original" className="lookbox keepone" onClose={() => !busy && onClose()}>
+      <div className="lookin">
+        <h2>Keep only the new copy?</h2>
+        <p>
+          {job.media.file_name} ({bytes(job.media.size_bytes)}) will be deleted for good. The new copy (
+          {bytes(output.size)}) stays. Watch it first if you have not.
+        </p>
+        {lost.length > 0 && (
+          <p>
+            <b>The new copy does not have {lost.join(", ")}.</b> Those go with the original.
+          </p>
+        )}
+        <div className="acts">
+          <button type="button" className="pill line" disabled={busy} onClick={() => void showFile(output.path)}>
+            Watch the copy
+          </button>
+          <button type="button" className="pill line" disabled={busy} onClick={onClose}>
+            Keep both
+          </button>
+          <button type="button" className="pill red" disabled={busy} onClick={() => void remove()}>
+            Delete original
+          </button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 

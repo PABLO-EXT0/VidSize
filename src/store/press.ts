@@ -91,6 +91,8 @@ interface State {
   pressAll(): Promise<void>;
   togglePause(id: string): Promise<void>;
   stop(id: string): Promise<void>;
+  /** Keeps only the new copy. Only ever called once the person has confirmed. */
+  deleteOriginal(id: string): Promise<void>;
   /** Back to the press with the same options. */
   reset(id: string): void;
   remove(id: string): void;
@@ -408,6 +410,16 @@ export const usePress = create<State>((set, get) => {
     },
     stop: async (id) => {
       await (await api()).cancel(id).catch((e) => get().say(reason(e), true));
+    },
+    deleteOriginal: async (id) => {
+      try {
+        if (!(await (await api()).deleteOriginal(id))) return;
+        change(id, (j) => (j.output ? { output: { ...j.output, deletedOriginal: true } } : {}));
+        get().say("Original deleted. Only the new copy is left.");
+        await refreshHistory().catch(() => {});
+      } catch (e) {
+        get().say(reason(e), true);
+      }
     },
     reset: (id) => change(id, (j) => (isBusy(j) ? {} : { state: "ready", progress: 0, output: null, error: null })),
 

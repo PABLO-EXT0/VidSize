@@ -129,6 +129,21 @@ pub struct DiscardVideoRequest {
     pub uri: String,
 }
 
+/// Deletes a video the person added. Android asks them first.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteOriginalRequest {
+    pub uri: String,
+    /// The size it had when it was added. A video that changed since is kept.
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeleteOriginalResponse {
+    /// False when the person said no.
+    pub deleted: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenVideoRequest {

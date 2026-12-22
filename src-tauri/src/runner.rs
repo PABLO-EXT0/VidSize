@@ -39,6 +39,16 @@ impl Queue {
     }
 }
 
+/// A job that worked and still has its original.
+#[derive(Clone)]
+struct Pressed {
+    original: String,
+    original_bytes: u64,
+    copy: String,
+    copy_bytes: u64,
+    record: String,
+}
+
 struct Inner {
     engine: Arc<dyn Engine>,
     events: Arc<dyn Events>,
@@ -46,6 +56,8 @@ struct Inner {
     queue: Mutex<Queue>,
     /// What `busy` was last told. Taken before `queue`, never while holding it.
     told_busy: Mutex<bool>,
+    /// By job id. The interface can only ask to delete what is listed here.
+    pressed: Mutex<HashMap<String, Pressed>>,
 }
 
 #[derive(Clone)]
@@ -54,7 +66,7 @@ pub struct Runner(Arc<Inner>);
 impl Runner {
     pub fn new(engine: Arc<dyn Engine>, events: Arc<dyn Events>, history: HistoryDb, limit: usize) -> Self {
         let queue = Mutex::new(Queue { limit: limit.clamp(1, 8), ..Default::default() });
-        Self(Arc::new(Inner { engine, events, history, queue, told_busy: Mutex::new(false) }))
+        Self(Arc::new(Inner { engine, events, history, queue, told_busy: Mutex::new(false), pressed: Mutex::default() }))
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -152,8 +164,31 @@ impl Runner {
         }
     }
 
+    fn pressed(&self) -> MutexGuard<'_, HashMap<String, Pressed>> {
+        self.0.pressed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Deletes the original of a finished job, because the person checked the
+    /// copy and asked. False means they said no when the system asked again.
+    pub async fn delete_original(&self, id: &str) -> Result<bool, String> {
+        let job = self.pressed().get(id).cloned().ok_or("The original of this video cannot be deleted from here")?;
+        let copy = self.0.engine.probe(&job.copy).await;
+        if job.copy == job.original || !copy.is_ok_and(|c| c.size_bytes == job.copy_bytes) {
+            return Err("The new copy is missing or has changed, so the original was kept.".into());
+        }
+        if !self.0.engine.remove_original(&job.original, job.original_bytes).await? {
+            return Ok(false);
+        }
+        self.pressed().remove(id);
+        if let Err(e) = self.0.history.mark_original_deleted(&job.record) {
+            tracing::error!("history: {e}");
+        }
+        Ok(true)
+    }
+
     async fn run(&self, job: EnqueueRequest, control: Arc<Control>) {
         let id = job.id.as_str();
+        self.pressed().remove(id);
         let last_sent = Mutex::new(None::<Instant>);
         let on_progress = |done: f64, speed: Option<f64>| {
             let mut last = last_sent.lock().unwrap_or_else(|e| e.into_inner());
@@ -180,6 +215,16 @@ impl Runner {
                 saved = record.saved_bytes;
                 if let Err(e) = self.0.history.insert_record(&record) {
                     tracing::error!("history: {e}");
+                }
+                if !event.deleted_original {
+                    let pressed = Pressed {
+                        original: job.media.path.clone(),
+                        original_bytes: job.media.size_bytes,
+                        copy: done.output_path.clone(),
+                        copy_bytes: done.size_bytes,
+                        record: record.id.clone(),
+                    };
+                    self.pressed().insert(id.to_string(), pressed);
                 }
                 event.output_path = Some(done.output_path);
                 event.output_size_bytes = Some(done.size_bytes);

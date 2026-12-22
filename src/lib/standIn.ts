@@ -160,6 +160,10 @@ export function standIn(): Api {
       status(id, "compressing");
     },
     cancel: async (id) => void running.delete(id),
+    deleteOriginal: async (id) => {
+      history = history.map((h) => (h.id === id ? { ...h, deleted_original: true } : h));
+      return true;
+    },
     history: async () => history,
     clearHistory: async () => void (history = []),
     stats: async () => {

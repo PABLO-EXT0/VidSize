@@ -122,6 +122,12 @@ pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<()
     Ok(())
 }
 
+/// Deletes a finished job's original, after the person has confirmed the copy.
+#[tauri::command]
+pub async fn delete_original(state: State<'_, AppState>, job_id: String) -> Result<bool, String> {
+    state.runner.delete_original(&job_id).await
+}
+
 #[tauri::command]
 pub async fn get_history(state: State<'_, AppState>, limit: Option<usize>) -> Result<Vec<HistoryRecord>, String> {
     state.history.get_history(limit.unwrap_or(500))

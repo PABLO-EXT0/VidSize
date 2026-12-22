@@ -6,6 +6,7 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import android.graphics.BitmapFactory
 import androidx.media3.common.util.UnstableApi
@@ -24,6 +25,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,6 +58,26 @@ class Media3TranscoderTest {
     @After
     fun tidy() {
         folder.deleteRecursively()
+    }
+
+    /** The entry to delete is the one that was picked, even beside an identical twin. */
+    @Test
+    fun theOriginalIsFoundInTheLibrary() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+        val first = Uri.parse(transcoder.publish(clip, "vidsize-twin.mp4").uri)
+        val second = Uri.parse(transcoder.publish(clip, "vidsize-twin.mp4").uri)
+        try {
+            for (picked in listOf(first, second)) {
+                val found = LibraryVideo.find(context.contentResolver, picked, clip.length())
+                assertEquals(picked.lastPathSegment, found.lastPathSegment)
+            }
+            assertThrows(VideoException::class.java) {
+                LibraryVideo.find(context.contentResolver, first, clip.length() + 1)
+            }
+        } finally {
+            transcoder.discard(first.toString())
+            transcoder.discard(second.toString())
+        }
     }
 
     @Test
