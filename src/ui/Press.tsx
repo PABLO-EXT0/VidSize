@@ -234,7 +234,7 @@ function progress(job: Job): string {
   if (job.state === "paused") return "Paused";
   if (job.state === "queued") return "Waiting for its turn";
   if (job.eta === null) return "Starting";
-  return `${time(job.eta)} left${job.speed ? `, ${job.speed.toFixed(1)}× speed` : ""}`;
+  return `${time(job.eta)} left${(job.speed ?? 0) >= 0.1 ? `, ${job.speed?.toFixed(1)}× speed` : ""}`;
 }
 
 /** What the scene needs to know about a job. */

@@ -80,7 +80,7 @@ export function Compare({ job, onClose }: { job: Job; onClose: () => void }) {
           </div>
         )}
         <p>
-          {bytes(plan.source_bytes)} next to {bytes(job.output?.size ?? plan.output_bytes)}. Drag the line.
+          {bytes(plan.source_bytes)} next to {bytes(job.output?.size ?? plan.output_bytes)}.{frames && " Drag the line."}
         </p>
       </div>
     </Dialog>
