@@ -223,9 +223,10 @@ export function createScene(host: HTMLElement, onDraw: () => void): Scene {
     return add(g, [side, side, top, side, front, side], [0, 0, 0]);
   });
 
-  // The outline of the original size.
+  // The outline of the original size. Its faces stay clear of the clip's: two
+  // faces in one plane flicker into stripes.
   const ghost = new THREE.Group();
-  const outline = new THREE.BoxGeometry(WIDE + 0.05, FULL, DEEP);
+  const outline = new THREE.BoxGeometry(WIDE + 0.05, FULL + 0.05, DEEP - 0.1);
   ghost.add(
     new THREE.Mesh(
       outline,

@@ -760,12 +760,16 @@ h2,
   font-size: 18px;
   margin-bottom: 22px;
 }
+/* The page starts under the header, so nothing scrolls through it. The colour
+   is on the whole window to run on behind both. */
+#app:has(> .page) {
+  background: linear-gradient(#ffd064, #f6b426 45%, #eda312);
+}
 .page {
   position: absolute;
-  inset: 0;
+  inset: 80px 0 0;
   overflow: auto;
-  background: linear-gradient(#ffd064, #f6b426 45%, #eda312);
-  padding: 104px 32px 60px;
+  padding: 24px 32px 60px;
 }
 .page > div {
   max-width: 1180px;
@@ -860,12 +864,20 @@ h2,
   padding-inline: 12px;
   font-size: 14px;
 }
+/* A long name loses its middle, never its end. */
 .book .cap b {
-  display: block;
+  display: flex;
   font-size: 15px;
+  white-space: pre;
+}
+.book .cap b span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.book .cap b span:last-child {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
 }
 .book .cap button {
   height: 44px;
@@ -1053,7 +1065,7 @@ h2,
   .top .tab {
     display: none;
   }
-  .top .pill {
+  .top .pill:not(.round) {
     padding: 0 16px;
   }
   .brand {
@@ -1232,7 +1244,8 @@ h2,
     align-self: stretch;
   }
   .page {
-    padding: 72px 16px 90px;
+    top: 64px;
+    padding: 8px 16px 90px;
   }
   .set {
     columns: 1;
