@@ -40,6 +40,19 @@ pub trait Engine: Send + Sync + 'static {
     fn preview<'a>(&'a self, media: &'a MediaInfo, options: &'a JobOptions, at: f64) -> Task<'a, Result<PreviewFrames, String>>;
     /// `on_progress` takes a fraction from 0 to 1 and the speed, if known.
     fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>>;
+    /// Deletes a video the person has asked to be rid of, if it is still the size
+    /// it was. False means they changed their mind when the system asked.
+    fn remove_original<'a>(&'a self, path: &'a str, size_bytes: u64) -> Task<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let now = std::fs::metadata(path)
+                .map_err(|_| "The original is no longer there. It may have been moved or deleted.".to_string())?;
+            if now.len() != size_bytes {
+                return Err("The original has changed since it was pressed, so it was kept.".into());
+            }
+            std::fs::remove_file(path).map_err(|e| format!("The original could not be deleted: {e}"))?;
+            Ok(true)
+        })
+    }
 }
 
 /// Pause and cancel for one job, safe to use from any thread at any moment.

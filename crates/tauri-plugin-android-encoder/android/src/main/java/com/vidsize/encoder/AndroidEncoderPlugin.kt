@@ -6,13 +6,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.media3.common.util.UnstableApi
 import app.tauri.PermissionState
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -88,11 +92,25 @@ class InstallVerifiedApkArgs {
     lateinit var apkPath: String
 }
 
+@InvokeArg
+class DeleteOriginalArgs {
+    lateinit var uri: String
+    var sizeBytes: Long = 0
+}
+
 private const val STORAGE = "storage"
+private const val READ_VIDEOS = "readVideos"
+private const val READ_STORAGE = "readStorage"
 
 /** Commands arrive on the main thread, so anything slow is handed to [io]. */
 @UnstableApi
-@TauriPlugin(permissions = [Permission(strings = [Manifest.permission.WRITE_EXTERNAL_STORAGE], alias = STORAGE)])
+@TauriPlugin(
+    permissions = [
+        Permission(strings = [Manifest.permission.WRITE_EXTERNAL_STORAGE], alias = STORAGE),
+        Permission(strings = [Manifest.permission.READ_MEDIA_VIDEO], alias = READ_VIDEOS),
+        Permission(strings = [Manifest.permission.READ_EXTERNAL_STORAGE], alias = READ_STORAGE),
+    ],
+)
 class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
 
     private val transcoder by lazy { Media3Transcoder(activity.applicationContext) }
@@ -285,6 +303,54 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
             transcoder.discard(args.uri)
             JSObject()
         }
+    }
+
+    /** Deletes a video the person added, once Android has asked them too. */
+    @Command
+    fun deleteOriginal(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            invoke.reject("This Android version does not let VidSize delete it. Delete it in your gallery.")
+        } else if (getPermissionState(readAlias()) == PermissionState.GRANTED) {
+            askToDelete(invoke)
+        } else {
+            requestPermissionForAlias(readAlias(), invoke, "readPermissionCallback")
+        }
+    }
+
+    private fun readAlias() =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) READ_VIDEOS else READ_STORAGE
+
+    // Looked for even after a "no": "only selected videos" counts as one, and may include this video.
+    @PermissionCallback
+    private fun readPermissionCallback(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) askToDelete(invoke)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+    private fun askToDelete(invoke: Invoke) {
+        val args = invoke.parseArgs(DeleteOriginalArgs::class.java)
+        io.execute {
+            try {
+                val item = LibraryVideo.find(activity.contentResolver, Uri.parse(args.uri), args.sizeBytes)
+                val request = MediaStore.createDeleteRequest(activity.contentResolver, listOf(item))
+                screen.runOnUiThread {
+                    startIntentSenderForResult(
+                        invoke,
+                        IntentSenderRequest.Builder(request.intentSender).build(),
+                        "deleteResult",
+                    )
+                }
+            } catch (e: VideoException) {
+                invoke.reject(e.message)
+            } catch (e: Exception) {
+                invoke.reject("The original could not be deleted: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    @ActivityCallback
+    private fun deleteResult(invoke: Invoke, result: ActivityResult) {
+        invoke.resolve(JSObject().apply { put("deleted", result.resultCode == Activity.RESULT_OK) })
     }
 
     @Command

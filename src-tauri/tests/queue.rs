@@ -326,3 +326,96 @@ async fn a_failing_graphics_card_falls_back_to_the_processor() {
     assert_eq!(done.encoder.as_deref(), Some("libx264"));
     assert!(done.note.unwrap().contains("processor"));
 }
+
+#[tokio::test]
+async fn pause_all_holds_the_line_until_resumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "640x360", 6);
+    let bench = bench(1);
+    bench.runner.enqueue(vec![
+        job("a", &source, options(Codec::Hevc)).await,
+        job("b", &source, options(Codec::Hevc)).await,
+    ]);
+    until("progress", || bench.seen.has_progress("a")).await;
+    bench.runner.hold_all(true).unwrap();
+    // Neither a bigger limit nor anything new starts while held.
+    bench.runner.set_limit(3);
+    bench.runner.enqueue(vec![job("c", &source, options(Codec::Hevc)).await]);
+    assert_eq!(bench.seen.history_of("a"), [Queued, Compressing, Paused]);
+    assert_eq!(bench.seen.history_of("b"), [Queued]);
+    assert_eq!(bench.seen.history_of("c"), [Queued]);
+    bench.runner.resume_all().unwrap();
+    for id in ["a", "b", "c"] {
+        assert_eq!(bench.end_of(id).await.status, Success);
+    }
+}
+
+/// The phone's encoder cannot freeze, so a running job is stopped and redone.
+#[tokio::test]
+async fn pause_all_without_freezing_starts_the_job_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "640x360", 6);
+    let bench = bench(1);
+    bench.runner.enqueue(vec![job("a", &source, options(Codec::Hevc)).await]);
+    until("progress", || bench.seen.has_progress("a")).await;
+    bench.runner.hold_all(false).unwrap();
+    until("the queue to stop working", || *bench.seen.busy.lock().unwrap() == [true, false]).await;
+    assert!(bench.runner.is_busy(), "the job is still in the line");
+    assert!(bench.seen.ended("a").is_none());
+    assert_eq!(names(dir.path()), ["in.mp4"]);
+    bench.runner.resume_all().unwrap();
+    assert_eq!(bench.end_of("a").await.status, Success);
+    assert_eq!(bench.seen.history_of("a"), [Queued, Compressing, Queued, Compressing, Success]);
+}
+
+#[tokio::test]
+async fn stopping_everything_held_ends_the_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = long_clip(dir.path());
+    let bench = bench(1);
+    bench.runner.enqueue(vec![
+        job("a", &source, options(Codec::Hevc)).await,
+        job("b", &source, options(Codec::Hevc)).await,
+    ]);
+    bench.runner.hold_all(false).unwrap();
+    // Stopped before it had finished being set aside.
+    bench.runner.cancel("a");
+    bench.runner.cancel("b");
+    assert_eq!(bench.end_of("a").await.status, Cancelled);
+    until("idle", || !bench.runner.is_busy()).await;
+    bench.runner.enqueue(vec![job("c", &source, options(Codec::Hevc)).await]);
+    assert!(bench.seen.history_of("c").contains(&Compressing));
+    bench.runner.cancel("c");
+    bench.end_of("c").await;
+}
+
+#[tokio::test]
+async fn the_original_can_be_deleted_after_the_copy_is_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "160x120", 2);
+    let bench = bench(1);
+    assert!(bench.runner.delete_original("a").await.is_err(), "nothing has been pressed");
+
+    let done = bench.run(job("a", &source, options(Codec::H264)).await).await;
+    assert!(source.exists());
+    assert_eq!(bench.runner.delete_original("a").await, Ok(true));
+    assert!(!source.exists() && Path::new(&done.output_path.unwrap()).exists());
+    assert!(bench.history.get_history(1).unwrap()[0].deleted_original);
+    assert!(bench.runner.delete_original("a").await.is_err());
+}
+
+#[tokio::test]
+async fn the_original_is_kept_if_the_copy_is_gone_or_the_original_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "160x120", 2);
+    let bench = bench(1);
+    let done = bench.run(job("a", &source, options(Codec::H264)).await).await;
+    std::fs::remove_file(done.output_path.unwrap()).unwrap();
+    assert!(bench.runner.delete_original("a").await.is_err());
+    assert!(source.exists());
+
+    bench.run(job("b", &source, options(Codec::H264)).await).await;
+    std::fs::write(&source, b"something else now").unwrap();
+    assert!(bench.runner.delete_original("b").await.is_err());
+    assert!(source.exists());
+}

@@ -8,6 +8,8 @@ use crate::models::{
     CancelCompressionRequest,
     CompressVideoRequest,
     CompressVideoResponse,
+    DeleteOriginalRequest,
+    DeleteOriginalResponse,
     DiscardVideoRequest,
     ExtractFramesRequest,
     ExtractFramesResponse,
@@ -68,6 +70,10 @@ impl<R: Runtime> AndroidEncoder<R> {
     pub async fn discard_video(&self, payload: DiscardVideoRequest) -> Result<()> {
         self.0.run_mobile_plugin_async::<serde_json::Value>("discardVideo", payload).await?;
         Ok(())
+    }
+
+    pub async fn delete_original(&self, payload: DeleteOriginalRequest) -> Result<DeleteOriginalResponse> {
+        Ok(self.0.run_mobile_plugin_async("deleteOriginal", payload).await?)
     }
 
     pub async fn open_video(&self, payload: OpenVideoRequest) -> Result<()> {

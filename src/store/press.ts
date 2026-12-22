@@ -63,6 +63,8 @@ interface State {
   version: string;
   settings: AppSettings;
   jobs: Job[];
+  /** Pause all was pressed: queued videos wait for Start all. */
+  held: boolean;
   selected: string | null;
   /** Files are being read. */
   adding: number;
@@ -90,7 +92,12 @@ interface State {
   press(ids: string[]): Promise<void>;
   pressAll(): Promise<void>;
   togglePause(id: string): Promise<void>;
+  pauseAll(): Promise<void>;
+  /** Carries on with what is paused and presses what has not been started. */
+  startAll(): Promise<void>;
   stop(id: string): Promise<void>;
+  /** Keeps only the new copy. Only ever called once the person has confirmed. */
+  deleteOriginal(id: string): Promise<void>;
   /** Back to the press with the same options. */
   reset(id: string): void;
   remove(id: string): void;
@@ -141,11 +148,19 @@ export const usePress = create<State>((set, get) => {
     set({ history, stats });
   };
 
+  // A pause does not outlive the videos it was holding.
+  const settle = () => {
+    if (get().held && !get().jobs.some(isBusy)) set({ held: false });
+  };
+
   const onStatus = (e: JobStatusEvent) => {
     const job = find(e.job_id);
     if (!job) return;
     switch (e.status) {
+      // Also how a phone reports a video that was stopped part way and will start over.
       case "queued":
+        change(job.id, { state: "queued", progress: 0, speed: null, eta: null });
+        break;
       case "compressing":
       case "paused":
         change(job.id, { state: e.status });
@@ -171,6 +186,7 @@ export const usePress = create<State>((set, get) => {
         void refreshHistory().catch(() => {});
         break;
     }
+    settle();
   };
   const onProgress = (e: JobProgressEvent) =>
     change(e.job_id, (j) => (j.state === "compressing" ? { progress: e.progress_pct, speed: e.speed, eta: e.eta_sec } : {}));
@@ -209,6 +225,7 @@ export const usePress = create<State>((set, get) => {
       default_codec: "hevc",
     },
     jobs: [],
+    held: false,
     selected: null,
     adding: 0,
     dragging: false,
@@ -396,8 +413,11 @@ export const usePress = create<State>((set, get) => {
         await (await api()).enqueue(jobs.flatMap(({ id }) => find(id) ?? []).map(({ id, media, options }) => ({ id, media, options })));
       } catch (e) {
         for (const j of jobs) change(j.id, { state: "ready" });
+        settle();
         get().say(reason(e), true);
+        return;
       }
+      if (get().held) get().say("Added, but everything is paused. Press Start all to carry on.");
     },
     pressAll: () => get().press(get().jobs.filter((j) => isReady(j, get().caps)).map((j) => j.id)),
 
@@ -406,8 +426,39 @@ export const usePress = create<State>((set, get) => {
       const paused = find(id)?.state === "paused";
       await (paused ? a.resume(id) : a.pause(id)).catch((e) => get().say(reason(e), true));
     },
+    pauseAll: async () => {
+      if (!get().jobs.some(isBusy)) return;
+      const restarts = !get().caps.can_pause && get().jobs.some((j) => j.state === "compressing");
+      // Set first, so the reports that follow already read as paused.
+      set({ held: true });
+      try {
+        await (await api()).pauseAll();
+        if (restarts) get().say("Paused. The phone cannot pause part way, so that video will start over.");
+      } catch (e) {
+        get().say(reason(e), true);
+      }
+    },
+    startAll: async () => {
+      set({ held: false });
+      try {
+        await (await api()).resumeAll();
+      } catch (e) {
+        get().say(reason(e), true);
+      }
+      await get().pressAll();
+    },
     stop: async (id) => {
       await (await api()).cancel(id).catch((e) => get().say(reason(e), true));
+    },
+    deleteOriginal: async (id) => {
+      try {
+        if (!(await (await api()).deleteOriginal(id))) return;
+        change(id, (j) => (j.output ? { output: { ...j.output, deletedOriginal: true } } : {}));
+        get().say("Original deleted. Only the new copy is left.");
+        await refreshHistory().catch(() => {});
+      } catch (e) {
+        get().say(reason(e), true);
+      }
     },
     reset: (id) => change(id, (j) => (isBusy(j) ? {} : { state: "ready", progress: 0, output: null, error: null })),
 
@@ -419,6 +470,7 @@ export const usePress = create<State>((set, get) => {
         const jobs = s.jobs.filter((j) => j.id !== id);
         return { jobs, selected: s.selected === id ? ((jobs[at] ?? jobs[at - 1])?.id ?? null) : s.selected };
       });
+      settle();
     },
     clearDone: () => {
       for (const j of get().jobs) if (j.state === "success") get().remove(j.id);

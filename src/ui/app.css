@@ -1604,3 +1604,34 @@ h2,
 .nav {
   background: #17130cfe;
 }
+.belt .run {
+  flex: none;
+  display: flex;
+  gap: 10px;
+}
+.belt .run:empty {
+  display: none;
+}
+/* Two buttons stack on a phone, so the queue keeps its width. */
+@media (max-width: 760px) {
+  .belt .run {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .belt .run .pill:not(:only-child) {
+    height: 38px;
+  }
+}
+
+.lookbox.keepone {
+  width: min(520px, calc(100vw - 32px));
+}
+.keepone .acts {
+  margin-top: 20px;
+  flex-direction: column;
+}
+.guard:not(.stop) button {
+  margin-top: 8px;
+  font-weight: 700;
+  text-decoration: underline;
+}
