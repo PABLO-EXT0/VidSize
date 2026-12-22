@@ -994,6 +994,66 @@ h2,
   background: var(--red);
   color: #fff;
 }
+#app .working {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(520px, calc(100% - 24px));
+  height: 52px;
+  padding: 0 20px;
+  border-radius: 26px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--ink);
+  color: var(--cream);
+  pointer-events: auto;
+  --focus: #f6b426;
+}
+.working b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.working span {
+  white-space: nowrap;
+}
+.working em {
+  margin-left: auto;
+  font-style: normal;
+  font-weight: 600;
+}
+.working i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 5px;
+  background: var(--gold);
+}
+.working.live::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40px;
+  right: 0;
+  background: repeating-linear-gradient(115deg, transparent 0 14px, #fff3d61a 14px 28px);
+  animation: working 1s linear infinite;
+  pointer-events: none;
+}
+/* One stripe's width along the row, so the loop has no seam. */
+@keyframes working {
+  to {
+    transform: translateX(30.9px);
+  }
+}
+.page:has(~ .working) {
+  padding-bottom: 130px;
+}
 .dropping::after {
   content: "Let go to load the press";
   position: fixed;
@@ -1287,6 +1347,12 @@ h2,
   .toast {
     bottom: 160px;
     width: max-content;
+  }
+  #app .working {
+    bottom: 74px;
+  }
+  .page:has(~ .working) {
+    padding-bottom: 150px;
   }
   .dropping::after {
     font-size: 52px;

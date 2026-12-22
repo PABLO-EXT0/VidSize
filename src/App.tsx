@@ -3,6 +3,7 @@ import { Icon } from "./ui/parts";
 import { Press } from "./ui/Press";
 import { Settings } from "./ui/Settings";
 import { Shelf } from "./ui/Shelf";
+import { Working } from "./ui/Working";
 
 const VIEWS: Record<View, string> = { press: "Press", shelf: "Shelf", settings: "Settings" };
 
@@ -41,6 +42,7 @@ export default function App() {
         </div>
       </header>
       {view === "press" ? <Press /> : view === "shelf" ? <Shelf /> : <Settings />}
+      {view !== "press" && <Working />}
       <nav className="nav" aria-label="Main">
         {tabs}
       </nav>
