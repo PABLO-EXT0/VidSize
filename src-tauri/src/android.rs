@@ -79,11 +79,14 @@ impl AndroidEngine {
         let has = |mime: &str, hardware_only: bool| {
             found.encoders.iter().any(|e| e.mime_type == mime && (e.is_hardware || !hardware_only))
         };
-        // AV1 on the processor takes far too long on a phone.
+        // Most phones have no AV1 video chip, so Android's own processor encoder
+        // (the "libaom" entry) stands in. It is slow, and the plan says so.
+        let av1_on_chip = has("video/av01", true);
         let encoders = [
             ("hevc_mediacodec", has("video/hevc", false)),
             ("h264_mediacodec", has("video/avc", false)),
-            ("av1_mediacodec", has("video/av01", true)),
+            ("av1_mediacodec", av1_on_chip),
+            ("libaom-av1", !av1_on_chip && has("video/av01", false)),
         ]
         .into_iter()
         .filter_map(|(name, works)| works.then(|| name.to_string()))
@@ -265,7 +268,11 @@ impl AndroidEngine {
         Ok(Finished {
             output_path: saved.uri,
             size_bytes: saved.size_bytes,
-            encoder: format!("{}_mediacodec", encoded.video_codec),
+            // The planned name says whether it ran on the video chip or the processor.
+            encoder: match caps.pick(options.codec) {
+                Some(name) if encoded.video_codec == options.codec.as_str() => name.to_string(),
+                _ => format!("{}_mediacodec", encoded.video_codec),
+            },
             note,
             // Originals are never deleted on Android.
             is_faithful: false,

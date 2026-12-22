@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../../crates/vidsize-core/fixtures/plan_cases.json";
 import { replaceApi, type Api, type Handlers } from "../lib/api";
 import { ends } from "../lib/format";
+import { plan as planFor } from "../lib/plan";
 import { planOf, usePress } from "../store/press";
 import type { EnqueueRequest, JobStatus, MediaInfo } from "../types/vidsize";
+import { notes } from "../ui/words";
 
 const GB = 1024 ** 3;
 const base = cases[0].media as MediaInfo;
@@ -225,4 +227,13 @@ describe("long names on the shelf", () => {
     expect(ends("a.mp4")).toEqual(["", "a.mp4"]);
     expect(ends("🎬".repeat(12))).toEqual(["🎬🎬", "🎬".repeat(10)]);
   });
+});
+it("presses AV1 on the processor on a phone with no AV1 chip, and says so", () => {
+  const p = planFor(
+    clip("a.mp4"),
+    { profile: "medium", custom_target_mb: null, codec: "av1", audio_mode: "keep", trim_start_sec: null, trim_end_sec: null, downscale_1080: false, output_dir: null, delete_original: false },
+    { encoders: ["hevc_mediacodec", "libaom-av1"], vaapi_device: null, can_tonemap: true },
+  );
+  expect(p.encoder).toBe("libaom-av1");
+  expect(notes(p, true)[0]).toContain("video chip cannot");
 });

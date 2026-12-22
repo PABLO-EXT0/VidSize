@@ -8,7 +8,7 @@ import { Compare } from "./Compare";
 import { Options } from "./Options";
 import { Icon, PHONE, useMedia } from "./parts";
 import { createScene, type Pressed, type Scene } from "./scene";
-import { notes, PROFILES, verdict } from "./words";
+import { CODECS, notes, PROFILES, verdict } from "./words";
 
 export function Press() {
   const { jobs, selected, caps, adding } = usePress();
@@ -166,10 +166,16 @@ function Say(props: { job: Job; plan: Plan; onCompare: () => void; onOptions: ()
         : "No smaller than it is now";
     bad = warned || missing;
     mark = bad ? "warn" : "check";
-    title = missing ? "The video engine is missing" : said.title;
+    const noEngine = caps.encoders.length === 0;
+    const codec = CODECS[job.options.codec].name;
+    title = !missing
+      ? said.title
+      : noEngine
+        ? "The video engine is missing"
+        : `This ${phone ? "phone" : "computer"} cannot make ${codec}`;
     why = missing
-      ? ["VidSize cannot press this codec here. Try another codec, or install the app again."]
-      : [said.why, ...notes(plan)];
+      ? [noEngine ? "VidSize cannot press anything without it. Install the app again." : "Pick another codec in the options."]
+      : [said.why, ...notes(plan, phone)];
     if (missing) offer = null;
     else if (plan.guard === "downscale") offer = <Offer onClick={() => fix(job.id)}>Make it 1080p</Offer>;
     else if (plan.guard === "tight") offer = <Offer onClick={() => fix(job.id)}>Go up to {bytes(plan.floor_bytes * 1.02)}</Offer>;
