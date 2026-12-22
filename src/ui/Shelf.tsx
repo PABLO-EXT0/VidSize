@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { bytes, day } from "../lib/format";
+import { bytes, day, ends } from "../lib/format";
 import { POSTER_AT, usePress } from "../store/press";
 import type { HistoryRecord } from "../types/vidsize";
 import { Icon } from "./parts";
@@ -72,7 +72,11 @@ function Book({ record: h, scale }: { record: HistoryRecord; scale: number }) {
         {picture ? <img alt="" src={picture} /> : <span className="blank" />}
       </div>
       <div className="cap">
-        <b title={h.file_name}>{h.file_name}</b>
+        <b title={h.file_name}>
+          {ends(h.file_name).map((part, i) => (
+            <span key={i}>{part}</span>
+          ))}
+        </b>
         {bytes(h.original_size_bytes)} → {bytes(h.compressed_size_bytes)}
         <br />
         {PROFILES[h.profile].name}, {CODECS[h.codec].name}

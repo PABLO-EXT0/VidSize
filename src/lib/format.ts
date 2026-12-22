@@ -21,6 +21,14 @@ export function time(sec: number): string {
 export const rate = (bps: number): string =>
   bps >= 1e6 ? `${(bps / 1e6).toFixed(bps >= 1e7 ? 0 : 1)} Mbps` : `${Math.round(bps / 1e3)} kbps`;
 
+/** A file name as start and end, so a narrow space can cut the start and keep
+ *  what tells files apart: the last letters, any size suffix and the extension. */
+export function ends(name: string): [string, string] {
+  const letters = Array.from(name);
+  const at = Math.max(0, letters.length - 10);
+  return [letters.slice(0, at).join(""), letters.slice(at).join("")];
+}
+
 /** "4K", "1080p": named by the short side, so upright video reads the same. */
 export function resolution(width: number, height: number): string {
   const short = Math.min(width, height);

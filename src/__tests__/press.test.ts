@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../../crates/vidsize-core/fixtures/plan_cases.json";
 import { replaceApi, type Api, type Handlers } from "../lib/api";
+import { ends } from "../lib/format";
 import { planOf, usePress } from "../store/press";
 import type { EnqueueRequest, JobStatus, MediaInfo } from "../types/vidsize";
 
@@ -214,4 +215,12 @@ it("only mentions a failed update check when it was asked for", async () => {
   expect(s().update.state).toBe("idle");
   await s().checkUpdates();
   expect(s().update).toMatchObject({ state: "failed", error: "offline" });
+});
+
+describe("long names on the shelf", () => {
+  it("keeps the end apart and loses nothing", () => {
+    expect(ends("trip to the coast_vidsize_small.mp4")).toEqual(["trip to the coast_vidsize", "_small.mp4"]);
+    expect(ends("a.mp4")).toEqual(["", "a.mp4"]);
+    expect(ends("🎬".repeat(12))).toEqual(["🎬🎬", "🎬".repeat(10)]);
+  });
 });
