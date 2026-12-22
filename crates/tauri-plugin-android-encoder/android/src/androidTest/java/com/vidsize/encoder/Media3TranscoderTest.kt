@@ -98,14 +98,22 @@ class Media3TranscoderTest {
     }
 
     @Test
-    fun av1IsOfferedAndTakesFullHdBothWaysUp() {
+    fun av1KeepsFullHdBothWaysUp() {
         assertTrue(transcoder.supportedEncoders().any { it.mimeType == "video/av01" })
-        val sizes = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        val limits = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { info -> info.isEncoder && info.supportedTypes.any { it.equals("video/av01", true) } }
-            .map { it.getCapabilitiesForType("video/av01").videoCapabilities }
-        val limits = sizes.joinToString { "widths ${it.supportedWidths} heights ${it.supportedHeights}" }
-        assertTrue(limits, sizes.any { it.isSizeSupported(1920, 1080) })
-        assertTrue(limits, sizes.any { it.isSizeSupported(1080, 1920) })
+            .joinToString { info ->
+                val video = info.getCapabilitiesForType("video/av01").videoCapabilities
+                "${info.name}: aligned ${video.widthAlignment}x${video.heightAlignment}, " +
+                    "heights at 1920 ${runCatching { video.getSupportedHeightsFor(1920) }.getOrNull()}, " +
+                    "1920x1088 ${video.isSizeSupported(1920, 1088)}"
+            }
+        val made = listOf(1920 to 1080, 1080 to 1920).map { (width, height) ->
+            val output = File(folder, "av1-$width.mp4")
+            compress(params(output, "av1").copy(width = width, height = height, audio = "mute")).getOrThrow()
+            transcoder.probe(output.path).let { it.width to it.height }
+        }
+        assertEquals(limits, listOf(1920 to 1080, 1080 to 1920), made)
     }
 
     @Test
