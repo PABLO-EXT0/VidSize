@@ -103,8 +103,9 @@ class Media3TranscoderTest {
         val sizes = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { info -> info.isEncoder && info.supportedTypes.any { it.equals("video/av01", true) } }
             .map { it.getCapabilitiesForType("video/av01").videoCapabilities }
-        assertTrue(sizes.any { it.isSizeSupported(1920, 1080) })
-        assertTrue(sizes.any { it.isSizeSupported(1080, 1920) })
+        val limits = sizes.joinToString { "widths ${it.supportedWidths} heights ${it.supportedHeights}" }
+        assertTrue(limits, sizes.any { it.isSizeSupported(1920, 1080) })
+        assertTrue(limits, sizes.any { it.isSizeSupported(1080, 1920) })
     }
 
     @Test
