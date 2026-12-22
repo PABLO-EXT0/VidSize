@@ -1456,3 +1456,53 @@ h2,
     padding: 18px 20px;
   }
 }
+
+#scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Very small windows: the press needs the room more than the words do. */
+@media (max-width: 760px) and (max-height: 700px) {
+  .num {
+    font-size: 52px;
+    margin: 2px 0 0;
+  }
+  .guard:not(.stop) p,
+  .guard.stop p,
+  #well.bare {
+    display: none;
+  }
+  .guard {
+    margin: 2px 0 6px;
+  }
+  .rule {
+    display: none;
+  }
+}
+@media (min-width: 761px) and (max-height: 700px) {
+  .press {
+    top: 68px;
+    bottom: 144px;
+  }
+  .side {
+    gap: 9px;
+    padding: 12px 14px;
+  }
+  .side h2 {
+    margin-bottom: 5px;
+  }
+  .side .seg button,
+  .side .mbbox input {
+    height: 36px;
+  }
+  .side .trim {
+    height: 40px;
+  }
+}
+/* Not quite opaque on purpose. Behind a fully opaque bar, Chromium without a
+   graphics card skips the wrong end of the canvas and leaves a band at the top. */
+.belt,
+.nav {
+  background: #17130cfe;
+}

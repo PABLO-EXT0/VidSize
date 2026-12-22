@@ -219,3 +219,9 @@ jobs:
           disable-animations: true
           working-directory: src-tauri/gen/android
           script: ./gradlew :tauri-plugin-android-encoder:connectedDebugAndroidTest
+
+      # Gradle only says that something failed, not what.
+      - name: Show what failed
+        if: failure()
+        run: |
+          grep -rhE -A 12 '<(failure|testcase)' --include='TEST-*.xml' crates/tauri-plugin-android-encoder/android/build/outputs/androidTest-results || true

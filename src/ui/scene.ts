@@ -135,7 +135,9 @@ function createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null {
   }
 }
 
-export function createScene(canvas: HTMLCanvasElement, onDraw: () => void): Scene {
+export function createScene(host: HTMLElement, onDraw: () => void): Scene {
+  // Always a fresh canvas: a used one keeps the old context.
+  const canvas = host.appendChild(document.createElement("canvas"));
   const renderer = createRenderer(canvas);
   const flat = renderer ? null : canvas.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -430,6 +432,8 @@ export function createScene(canvas: HTMLCanvasElement, onDraw: () => void): Scen
       });
       texture.dispose();
       renderer?.dispose();
+      renderer?.forceContextLoss();
+      canvas.remove();
     },
   };
   return api;

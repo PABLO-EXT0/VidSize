@@ -253,7 +253,7 @@ function pressed(job: Job, plan: Plan): Pressed {
 
 /** The 3D press fills the window behind everything; `well` marks where it stands. */
 function Stage({ job, plan, children }: { job: Job | null; plan: Plan | null; children: ReactNode }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const back = useRef<HTMLDivElement>(null);
   const well = useRef<HTMLDivElement>(null);
   const rule = useRef<HTMLDivElement>(null);
   const grab = useRef<HTMLButtonElement>(null);
@@ -282,7 +282,7 @@ function Stage({ job, plan, children }: { job: Job | null; plan: Plan | null; ch
   };
 
   useEffect(() => {
-    const made = createScene(canvas.current as HTMLCanvasElement, () => label.current());
+    const made = createScene(back.current as HTMLDivElement, () => label.current());
     scene.current = made;
     return () => {
       scene.current = null;
@@ -306,15 +306,15 @@ function Stage({ job, plan, children }: { job: Job | null; plan: Plan | null; ch
 
   const down = (e: PointerEvent<HTMLElement>) => {
     const s = scene.current;
-    if (!s || !idle || !plan || (e.currentTarget === canvas.current && !s.hit(e.clientX, e.clientY))) return;
+    if (!s || !idle || !plan || (e.currentTarget === back.current && !s.hit(e.clientX, e.clientY))) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { y: e.clientY, share: plan.output_bytes / plan.source_bytes, travel: s.travel() };
     s.dragging = true;
   };
   const move = (e: PointerEvent<HTMLElement>) => {
     const s = scene.current;
-    if (s && e.currentTarget === canvas.current) {
-      canvas.current.style.cursor = idle && s.hit(e.clientX, e.clientY) ? "ns-resize" : "";
+    if (s && e.currentTarget === back.current) {
+      back.current.style.cursor = idle && s.hit(e.clientX, e.clientY) ? "ns-resize" : "";
     }
     if (!drag.current || !job) return;
     usePress.getState().dragTo(job.id, drag.current.share - (e.clientY - drag.current.y) / drag.current.travel);
@@ -334,7 +334,7 @@ function Stage({ job, plan, children }: { job: Job | null; plan: Plan | null; ch
 
   return (
     <>
-      <canvas id="scene" ref={canvas} {...pointers} />
+      <div id="scene" ref={back} {...pointers} />
       <main className="press">
         {children}
         <div id="well" className={job ? undefined : "bare"} ref={well}>
