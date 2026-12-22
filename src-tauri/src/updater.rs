@@ -1,7 +1,11 @@
-//! Update checker with Ed25519 minisign verification and SHA-256 helper.
+//! Looking for a newer version. Computers install through Tauri's updater,
+//! which checks the signature itself. Android downloads the APK, and this
+//! module checks it against the same key before Android is asked to install it.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::Deserialize;
@@ -9,162 +13,101 @@ use sha2::{Digest, Sha256};
 
 use crate::models::UpdateInfo;
 
-pub const UPDATE_CHANNEL_URL: &str =
-    "https://github.com/PABLO-EXT0/VidSize/releases/download/vidsize-channel/latest.json";
+pub const FEED: &str = "https://github.com/PABLO-EXT0/VidSize/releases/download/vidsize-channel/latest.json";
+pub const DOWNLOAD_PAGE: &str = "https://github.com/PABLO-EXT0/VidSize/releases/latest";
 
-/// Placeholder public key; replace with the real Tauri/minisign Ed25519 public key at release time.
-pub const DEFAULT_MINISIGN_PUBKEY: &str = "REPLACE_WITH_ED25519_PUBLIC_KEY_FROM_TAURI_SIGNER";
-
-#[derive(Debug, Deserialize)]
-struct LatestManifest {
-    version: String,
+#[derive(Debug, Clone, Deserialize)]
+pub struct Manifest {
+    pub version: String,
     #[serde(default)]
-    notes: Option<String>,
+    pub notes: Option<String>,
     #[serde(default)]
-    pub_date: Option<String>,
+    pub pub_date: Option<String>,
     #[serde(default)]
-    platforms: HashMap<String, PlatformAsset>,
+    pub platforms: HashMap<String, Asset>,
 }
 
-#[derive(Debug, Deserialize)]
-struct PlatformAsset {
-    url: String,
+#[derive(Debug, Clone, Deserialize)]
+pub struct Asset {
+    pub url: String,
     #[serde(default)]
-    signature: Option<String>,
+    pub signature: String,
     #[serde(default)]
-    sha256: Option<String>,
+    pub sha256: Option<String>,
 }
 
-/// Returns the platform key used in `latest.json`.
-pub fn current_platform_key() -> &'static str {
-    if cfg!(target_os = "android") {
-        "android-aarch64"
-    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        "windows-x86_64"
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        "linux-x86_64"
-    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "darwin-aarch64"
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        "darwin-x86_64"
-    } else {
-        "unknown"
-    }
+pub fn platform_key() -> String {
+    // Tauri's feed calls these `darwin` and `armv7`.
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "arm" => "armv7",
+        arch => arch,
+    };
+    format!("{os}-{arch}")
 }
 
-/// Verifies a minisign Ed25519 signature over `payload` using a base64 public key string.
-pub fn verify_minisign_signature(
-    pubkey_b64: &str,
-    signature_text: &str,
-    payload: &[u8],
-) -> Result<(), String> {
-    let pk = PublicKey::from_base64(pubkey_b64.trim())
-        .map_err(|e| format!("Invalid minisign public key: {e}"))?;
-    let sig = Signature::decode(signature_text.trim())
-        .map_err(|e| format!("Invalid minisign signature: {e}"))?;
-    pk.verify(payload, &sig, false)
-        .map_err(|e| format!("Ed25519 signature verification failed: {e}"))
-}
-
-/// Computes lowercase hex SHA-256 digest and compares it against `expected_hex`.
-pub fn verify_sha256_hex(bytes: &[u8], expected_hex: &str) -> bool {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hasher.finalize();
-    let mut actual = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        actual.push_str(&format!("{byte:02x}"));
-    }
-    actual.eq_ignore_ascii_case(expected_hex.trim())
-}
-
-/// Fetches the VidSize release manifest and checks whether a newer version is available.
-pub async fn check_for_updates(configured_pubkey: Option<&str>) -> Result<UpdateInfo, String> {
-    let current_str = env!("CARGO_PKG_VERSION").to_string();
-    let platform_key = current_platform_key().to_string();
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .user_agent(format!("VidSize/{current_str}"))
+fn client(timeout: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .user_agent("VidSize")
         .build()
-        .map_err(|e| format!("Failed to construct HTTP client: {e}"))?;
+        .map_err(|e| format!("The update check could not start: {e}"))
+}
 
-    let resp = client
-        .get(UPDATE_CHANNEL_URL)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch update manifest: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Ok(UpdateInfo {
-            available: false,
-            current_version: current_str,
-            latest_version: None,
-            release_notes: None,
-            pub_date: None,
-            download_url: None,
-            signature_verified: false,
-            sha256: None,
-            platform_key,
-            message: format!("Update channel returned HTTP {}", resp.status()),
-        });
+pub async fn fetch_manifest() -> Result<Manifest, String> {
+    let offline = |_| "VidSize could not reach the update page. Check your connection.".to_string();
+    let response = client(Duration::from_secs(12))?.get(FEED).send().await.map_err(offline)?;
+    if !response.status().is_success() {
+        return Err(format!("The update page answered with an error ({})", response.status().as_u16()));
     }
+    serde_json::from_slice(&response.bytes().await.map_err(offline)?)
+        .map_err(|_| "The update page sent something VidSize does not understand".to_string())
+}
 
-    let raw_bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read update manifest body: {e}"))?;
+pub fn compare(manifest: &Manifest, current: &str, platform: &str, can_install: bool) -> Result<UpdateInfo, String> {
+    let parse = |v: &str| Version::parse(v.trim_start_matches('v')).map_err(|e| format!("Bad version number {v}: {e}"));
+    let newer = parse(&manifest.version)? > parse(current)?;
+    Ok(UpdateInfo {
+        current_version: current.to_string(),
+        latest_version: manifest.version.clone(),
+        update_available: newer && manifest.platforms.contains_key(platform),
+        release_notes: manifest.notes.clone().unwrap_or_default(),
+        published_at: manifest.pub_date.clone(),
+        can_install,
+        download_page: DOWNLOAD_PAGE.to_string(),
+    })
+}
 
-    let manifest: LatestManifest = serde_json::from_slice(&raw_bytes)
-        .map_err(|e| format!("Failed to parse latest.json: {e}"))?;
-
-    let latest_clean = manifest.version.trim_start_matches('v');
-    let current_ver = Version::parse(&current_str)
-        .map_err(|e| format!("Invalid current semver '{current_str}': {e}"))?;
-    let latest_ver = Version::parse(latest_clean)
-        .map_err(|e| format!("Invalid remote semver '{latest_clean}': {e}"))?;
-
-    let available = latest_ver > current_ver;
-    let asset = manifest
-        .platforms
-        .get(&platform_key)
-        .or_else(|| manifest.platforms.get("android-aarch64"));
-
-    let mut signature_verified = false;
-    let pubkey = configured_pubkey.unwrap_or(DEFAULT_MINISIGN_PUBKEY);
-    let pubkey_configured = !pubkey.trim().is_empty() && !pubkey.starts_with("REPLACE_WITH_");
-
-    let mut notes = manifest.notes.clone();
-    if let Some(a) = asset {
-        if pubkey_configured {
-            if let Some(sig) = a.signature.as_deref() {
-                if verify_minisign_signature(pubkey, sig, &raw_bytes).is_ok() {
-                    signature_verified = true;
-                } else if verify_minisign_signature(pubkey, sig, a.url.as_bytes()).is_ok() {
-                    signature_verified = true;
-                }
-            }
-        } else if notes.is_none() {
-            notes = Some("Release signature key not yet configured in this build.".to_string());
+/// Checks a download against the release key. `key` and `signature` are in the
+/// form Tauri writes them: base64 around a minisign text file.
+pub fn verify(bytes: &[u8], asset: &Asset, key: &str) -> Result<(), String> {
+    let unwrap = |s: &str| {
+        STANDARD.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok()).ok_or("The update's signature is unreadable")
+    };
+    let key = PublicKey::decode(&unwrap(key)?).map_err(|e| format!("Bad release key: {e}"))?;
+    let signature = Signature::decode(&unwrap(&asset.signature)?).map_err(|e| format!("Bad signature: {e}"))?;
+    key.verify(bytes, &signature, true).map_err(|_| "This update was not signed by VidSize, so it was not installed")?;
+    if let Some(expected) = &asset.sha256 {
+        let actual: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        if !actual.eq_ignore_ascii_case(expected.trim()) {
+            return Err("The update did not download correctly. Try again.".into());
         }
     }
+    Ok(())
+}
 
-    let message = if available {
-        format!("Update {} is available (current {}).", manifest.version, current_str)
-    } else {
-        format!("You are on the latest version ({current_str}).")
-    };
-
-    Ok(UpdateInfo {
-        available,
-        current_version: current_str,
-        latest_version: Some(manifest.version),
-        release_notes: notes,
-        pub_date: manifest.pub_date,
-        download_url: asset.map(|a| a.url.clone()),
-        signature_verified,
-        sha256: asset.and_then(|a| a.sha256.clone()),
-        platform_key,
-        message,
-    })
+/// Downloads the file for `platform` and returns it only if it is genuine.
+pub async fn download_verified(manifest: &Manifest, platform: &str, key: &str) -> Result<Vec<u8>, String> {
+    let asset = manifest.platforms.get(platform).ok_or("There is no update for this device yet")?;
+    let failed = |_| "The update did not finish downloading. Try again.".to_string();
+    let response = client(Duration::from_secs(900))?.get(&asset.url).send().await.map_err(failed)?;
+    if !response.status().is_success() {
+        return Err(format!("The update could not be downloaded ({})", response.status().as_u16()));
+    }
+    let bytes = response.bytes().await.map_err(failed)?.to_vec();
+    verify(&bytes, asset, key)?;
+    Ok(bytes)
 }

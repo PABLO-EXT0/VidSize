@@ -1,140 +1,130 @@
-//! Tauri command handlers exposed to the frontend.
+//! What the interface can ask for.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tauri::{AppHandle, State};
-use tauri_plugin_opener::OpenerExt;
+use tokio::sync::Semaphore;
+use vidsize_core::{JobOptions, MediaInfo};
 
-use crate::hardware;
 use crate::models::{
-    analyze_job_plan, AppSettings, EnqueueJobRequest, HardwareCaps, HistoryRecord, JobAnalysis,
-    JobOptions, JobRecord, LifetimeStats, MediaInfo, PreviewFrames, UpdateInfo,
+    AppSettings, EnqueueRequest, HardwareCaps, HistoryRecord, LifetimeStats, PreviewFrames, ProbeResult, UpdateInfo,
 };
-use crate::runner;
 use crate::updater;
 use crate::AppState;
 
+const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "mxf", "vob",
+];
+const MAX_FOLDER_DEPTH: usize = 6;
+
 #[tauri::command]
 pub async fn get_hardware_caps(state: State<'_, AppState>) -> Result<HardwareCaps, String> {
-    let caps = state.caps.read().await.clone();
-    Ok(caps)
+    Ok(state.engine.caps().await)
 }
 
+/// Reads each path. Folders are searched for videos, and one bad file does not
+/// hold up the rest.
 #[tauri::command]
-pub async fn probe_files(
-    state: State<'_, AppState>,
-    paths: Vec<String>,
-) -> Result<Vec<MediaInfo>, String> {
-    let caps = state.caps.read().await.clone();
-    let ffprobe = caps
-        .ffprobe_path
-        .ok_or_else(|| "ffprobe binary not found".to_string())?;
+pub async fn probe_files(state: State<'_, AppState>, paths: Vec<String>) -> Result<Vec<ProbeResult>, String> {
+    let files = tauri::async_runtime::spawn_blocking(move || expand(paths)).await.map_err(|e| e.to_string())?;
+    let at_once = Arc::new(Semaphore::new(4));
+    let reads = files.into_iter().map(|path| {
+        let (engine, at_once) = (state.engine.clone(), at_once.clone());
+        async move {
+            let _slot = at_once.acquire().await;
+            match engine.probe(&path).await {
+                Ok(media) => ProbeResult { path, media: Some(media), error: None },
+                Err(error) => ProbeResult { path, media: None, error: Some(error) },
+            }
+        }
+    });
+    Ok(futures_util::future::join_all(reads).await)
+}
 
-    let mut results = Vec::with_capacity(paths.len());
+pub fn expand(paths: Vec<String>) -> Vec<String> {
+    let mut files = Vec::new();
     for path in paths {
-        let ffprobe_clone = ffprobe.clone();
-        let info = tokio::task::spawn_blocking(move || hardware::probe_file(&ffprobe_clone, &path))
-            .await
-            .map_err(|e| format!("Probe task panicked: {e}"))??;
-        results.push(info);
+        if Path::new(&path).is_dir() {
+            let mut found = Vec::new();
+            search(Path::new(&path), 0, &mut found);
+            found.sort();
+            files.extend(found.into_iter().map(|p| p.to_string_lossy().into_owned()));
+        } else {
+            files.push(path);
+        }
     }
+    files
+}
 
-    Ok(results)
+fn search(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // Links are skipped so a loop cannot trap the search.
+        let Ok(kind) = entry.file_type() else { continue };
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let is_video = || {
+            path.extension().is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+        };
+        if kind.is_dir() && depth < MAX_FOLDER_DEPTH {
+            search(&path, depth + 1, found);
+        } else if kind.is_file() && is_video() {
+            found.push(path);
+        }
+    }
 }
 
 #[tauri::command]
-pub async fn analyze_job(
+pub async fn get_frames(
+    state: State<'_, AppState>,
+    media: MediaInfo,
+    at: Vec<f64>,
+    height: u32,
+) -> Result<Vec<String>, String> {
+    let _slot = state.pictures.acquire().await;
+    state.engine.frames(&media, &at, height.clamp(60, 1080)).await
+}
+
+#[tauri::command]
+pub async fn get_preview(
     state: State<'_, AppState>,
     media: MediaInfo,
     options: JobOptions,
-) -> Result<JobAnalysis, String> {
-    let caps = state.caps.read().await.clone();
-    let default_output_dir = state
-        .history
-        .get_settings()
-        .ok()
-        .and_then(|s| s.output_dir);
-    Ok(analyze_job_plan(
-        &media,
-        &options,
-        &caps,
-        default_output_dir.as_deref(),
-    ))
-}
-
-#[tauri::command]
-pub async fn enqueue_jobs(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    jobs: Vec<EnqueueJobRequest>,
-) -> Result<Vec<JobRecord>, String> {
-    let caps = state.caps.read().await.clone();
-    let default_output_dir = state
-        .history
-        .get_settings()
-        .ok()
-        .and_then(|s| s.output_dir);
-    state
-        .runner
-        .enqueue_jobs(&app, &caps, default_output_dir.as_deref(), jobs)
-        .await
-}
-
-#[tauri::command]
-pub async fn start_queue(app: AppHandle, state: State<'_, AppState>) -> Result<usize, String> {
-    let caps = state.caps.read().await.clone();
-    let history = state.history.clone();
-    Ok(state.runner.start_queue(app, caps, history).await)
-}
-
-#[tauri::command]
-pub async fn pause_job(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    job_id: String,
-) -> Result<(), String> {
-    state.runner.pause_job(&app, &job_id).await
-}
-
-#[tauri::command]
-pub async fn resume_job(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    job_id: String,
-) -> Result<(), String> {
-    state.runner.resume_job(&app, &job_id).await
-}
-
-#[tauri::command]
-pub async fn cancel_job(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    job_id: String,
-) -> Result<(), String> {
-    state.runner.cancel_job(&app, &job_id).await
-}
-
-#[tauri::command]
-pub async fn remove_job(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
-    state.runner.remove_job(&job_id).await
-}
-
-#[tauri::command]
-pub async fn generate_preview_frames(
-    state: State<'_, AppState>,
-    input_path: String,
-    options: JobOptions,
-    timestamp_sec: f64,
-    job_id: Option<String>,
+    at: f64,
 ) -> Result<PreviewFrames, String> {
-    let caps = state.caps.read().await.clone();
-    runner::extract_preview_frames(&caps, &input_path, &options, timestamp_sec, job_id).await
+    let _slot = state.pictures.acquire().await;
+    state.engine.preview(&media, &options, at).await
+}
+
+/// Adds jobs to the queue, which starts on its own.
+#[tauri::command]
+pub async fn enqueue_jobs(state: State<'_, AppState>, jobs: Vec<EnqueueRequest>) -> Result<(), String> {
+    state.runner.enqueue(jobs);
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn get_history(
-    state: State<'_, AppState>,
-    limit: Option<usize>,
-) -> Result<Vec<HistoryRecord>, String> {
-    state.history.get_history(limit.unwrap_or(200))
+pub async fn pause_job(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
+    state.runner.pause(&job_id, true)
+}
+
+#[tauri::command]
+pub async fn resume_job(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
+    state.runner.pause(&job_id, false)
+}
+
+#[tauri::command]
+pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
+    state.runner.cancel(&job_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_history(state: State<'_, AppState>, limit: Option<usize>) -> Result<Vec<HistoryRecord>, String> {
+    state.history.get_history(limit.unwrap_or(500))
 }
 
 #[tauri::command]
@@ -153,73 +143,71 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, Str
 }
 
 #[tauri::command]
-pub async fn save_settings(
-    state: State<'_, AppState>,
-    settings: AppSettings,
-) -> Result<(), String> {
+pub async fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
     state.history.save_settings(&settings)?;
-    state.runner.set_concurrency(settings.concurrency).await;
+    state.runner.set_limit(settings.concurrency);
     Ok(())
 }
 
+/// Shows a finished file in the file manager, or plays it on a phone.
 #[tauri::command]
-pub async fn open_path_in_explorer(app: AppHandle, path: String) -> Result<(), String> {
-    let target = std::path::Path::new(&path);
-    if !target.exists() {
-        return Err(format!("Path does not exist: {path}"));
+pub async fn show_file(app: AppHandle, path: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_encoder::{AndroidEncoderExt, OpenVideoRequest};
+        app.android_encoder().open_video(OpenVideoRequest { uri: path }).await.map_err(|e| e.to_string())
     }
-
-    if target.is_file() {
-        app.opener()
-            .reveal_item_in_dir(target)
-            .map_err(|e| format!("Failed to reveal file in explorer: {e}"))
-    } else {
-        app.opener()
-            .open_path(path, None::<&str>)
-            .map_err(|e| format!("Failed to open directory: {e}"))
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        if !Path::new(&path).exists() {
+            return Err("The file is no longer there. It may have been moved or deleted.".into());
+        }
+        app.opener().reveal_item_in_dir(&path).map_err(|e| format!("The folder could not be opened: {e}"))
     }
 }
 
-#[tauri::command]
-pub async fn check_updates() -> Result<UpdateInfo, String> {
-    updater::check_for_updates(None).await
+/// An AppImage and the Windows version replace themselves. A package from a
+/// software manager must be updated by it.
+fn can_install_updates() -> bool {
+    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }
 
 #[tauri::command]
-pub async fn install_update(app: AppHandle) -> Result<String, String> {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub async fn check_updates(app: AppHandle) -> Result<UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    updater::compare(&updater::fetch_manifest().await?, &current, &updater::platform_key(), can_install_updates())
+}
+
+/// Installs the newest version and restarts into it. Refuses while videos are being pressed.
+#[tauri::command]
+pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if state.runner.is_busy() {
+        return Err("Videos are still being pressed. Update when they are done.".into());
+    }
+    #[cfg(desktop)]
     {
         use tauri_plugin_updater::UpdaterExt;
-        let updater = app
-            .updater()
-            .map_err(|e| format!("Updater plugin unavailable: {e}"))?;
-        let update = updater
-            .check()
-            .await
-            .map_err(|e| format!("Failed to check for updates: {e}"))?;
-        if let Some(update) = update {
-            let mut downloaded = 0_usize;
-            update
-                .download_and_install(
-                    |chunk_len, _content_len| {
-                        downloaded += chunk_len;
-                    },
-                    || {},
-                )
-                .await
-                .map_err(|e| format!("Failed to download/install update: {e}"))?;
-            Ok(format!(
-                "Update {} installed ({} bytes). Restart VidSize to apply.",
-                update.version, downloaded
-            ))
-        } else {
-            Ok("Already on the latest version.".to_string())
-        }
+        let failed = |e: tauri_plugin_updater::Error| format!("The update could not be installed: {e}");
+        let update = app.updater().map_err(failed)?.check().await.map_err(failed)?;
+        let update = update.ok_or("You already have the newest version")?;
+        update.download_and_install(|_, _| {}, || {}).await.map_err(failed)?;
+        app.restart();
     }
-
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(mobile)]
     {
-        let _ = app;
-        Err("In-app auto-install is handled via the Android APK download link.".to_string())
+        use tauri::Manager;
+        use tauri_plugin_android_encoder::{AndroidEncoderExt, InstallVerifiedApkRequest};
+        let key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str());
+        let key = key.ok_or("This build has no release key")?.to_string();
+        let manifest = updater::fetch_manifest().await?;
+        let bytes = updater::download_verified(&manifest, &updater::platform_key(), &key).await?;
+        let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let apk = dir.join("VidSize-update.apk");
+        std::fs::write(&apk, bytes).map_err(|e| format!("The update could not be saved: {e}"))?;
+        let request = InstallVerifiedApkRequest { apk_path: apk.to_string_lossy().into_owned() };
+        let answer = app.android_encoder().install_verified_apk(request).await.map_err(|e| e.to_string())?;
+        if answer.launched { Ok(()) } else { Err(answer.message) }
     }
 }

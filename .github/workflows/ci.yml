@@ -3,9 +3,11 @@ name: VidSize CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ["**.md"]
   push:
     branches: [main]
     paths-ignore: ["**.md"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,6 +45,43 @@ jobs:
         with:
           workspaces: . -> target
 
+      # The same pinned FFmpeg the app ships. Ubuntu 22.04's own package (4.4) is
+      # too old for some of the options the tests use.
+      - name: Install FFmpeg
+        run: |
+          bash scripts/fetch-ffmpeg-sidecars.sh
+          mkdir -p "$RUNNER_TEMP/ffmpeg-bin"
+          for tool in ffmpeg ffprobe; do
+            mv "src-tauri/binaries/vidsize-${tool}-x86_64-unknown-linux-gnu" "$RUNNER_TEMP/ffmpeg-bin/${tool}"
+          done
+          echo "$RUNNER_TEMP/ffmpeg-bin" >> "$GITHUB_PATH"
+
+      - name: Run cargo test --workspace
+        run: cargo test --workspace
+
+  test-rust-windows:
+    name: Rust Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Install FFmpeg
+        shell: pwsh
+        run: |
+          ./scripts/fetch-ffmpeg-sidecars.ps1
+          $bin = Join-Path $env:RUNNER_TEMP "ffmpeg-bin"
+          New-Item -ItemType Directory -Path $bin -Force | Out-Null
+          foreach ($tool in "ffmpeg", "ffprobe") {
+            Move-Item "src-tauri/binaries/vidsize-$tool-x86_64-pc-windows-msvc.exe" (Join-Path $bin "$tool.exe")
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
       - name: Run cargo test --workspace
         run: cargo test --workspace
 
@@ -65,3 +104,124 @@ jobs:
 
       - name: Run frontend tests
         run: npm test
+
+  build-android:
+    name: Android APK (aarch64, debug)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android NDK & SDK components
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-36" "build-tools;36.0.0"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Generate the Android project
+        run: |
+          npm ci
+          npx tauri android init --ci
+
+      - name: Build debug APK
+        run: |
+          npx tauri android build --apk --target aarch64 --debug
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-debug*.apk' | head -n 1)
+          test -n "$APK" || (echo "Missing built debug APK" && exit 1)
+          ls -lh "$APK"
+
+  test-android:
+    name: Android Plugin Tests (emulator, API 34)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android NDK & SDK components
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-36" "build-tools;36.0.0"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Generate the Android project
+        run: |
+          npm ci
+          npx tauri android init --ci
+
+      # A full app build would write these two files. The plugin's tests only need
+      # Gradle to find the plugin and Tauri's Android library.
+      - name: Point Gradle at the plugin and Tauri libraries
+        run: |
+          set -euo pipefail
+          TAURI_DIR=$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "tauri") | .manifest_path')")
+          cat > src-tauri/gen/android/tauri.settings.gradle <<GRADLE
+          include ':tauri-android'
+          project(':tauri-android').projectDir = new File("${TAURI_DIR}/mobile/android")
+          include ':tauri-plugin-android-encoder'
+          project(':tauri-plugin-android-encoder').projectDir = new File("${GITHUB_WORKSPACE}/crates/tauri-plugin-android-encoder/android")
+          GRADLE
+          echo "// Nothing needed for the plugin tests." > src-tauri/gen/android/app/tauri.build.gradle.kts
+
+      # Compile before booting the emulator, so build errors show up early.
+      - name: Build the test APK
+        working-directory: src-tauri/gen/android
+        run: ./gradlew :tauri-plugin-android-encoder:assembleDebugAndroidTest
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run instrumented tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          working-directory: src-tauri/gen/android
+          script: ./gradlew :tauri-plugin-android-encoder:connectedDebugAndroidTest
+
+      # Gradle only says that something failed, not what.
+      - name: Show what failed
+        if: failure()
+        run: |
+          grep -rhE -A 12 '<(failure|testcase)' --include='TEST-*.xml' crates/tauri-plugin-android-encoder/android/build/outputs/androidTest-results || true

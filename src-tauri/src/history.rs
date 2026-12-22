@@ -13,6 +13,17 @@ pub struct HistoryDb {
 }
 
 impl HistoryDb {
+    /// Opens the history, starting a fresh one if the file is damaged. The
+    /// damaged file is kept beside it, and VidSize always starts.
+    pub fn open_or_reset(app_data_dir: &Path) -> Result<Self, String> {
+        Self::open(app_data_dir).or_else(|reason| {
+            tracing::error!("history could not be opened, starting a new one: {reason}");
+            let path = app_data_dir.join("vidsize.db");
+            let _ = std::fs::rename(&path, app_data_dir.join("vidsize.damaged.db"));
+            Self::open(app_data_dir).or_else(|_| Self::set_up(Connection::open_in_memory().map_err(|e| e.to_string())?))
+        })
+    }
+
     /// Opens or initializes `vidsize.db` inside `app_data_dir`.
     pub fn open(app_data_dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(app_data_dir)
@@ -21,7 +32,10 @@ impl HistoryDb {
         let db_path = app_data_dir.join("vidsize.db");
         let conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open SQLite database at {}: {e}", db_path.display()))?;
+        Self::set_up(conn)
+    }
 
+    fn set_up(conn: Connection) -> Result<Self, String> {
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS history (
@@ -39,7 +53,9 @@ impl HistoryDb {
                 duration_sec REAL NOT NULL,
                 elapsed_sec REAL NOT NULL,
                 completed_at TEXT NOT NULL,
-                deleted_original INTEGER NOT NULL DEFAULT 0
+                deleted_original INTEGER NOT NULL DEFAULT 0,
+                width INTEGER NOT NULL DEFAULT 0,
+                height INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS settings (
@@ -49,6 +65,19 @@ impl HistoryDb {
             ",
         )
         .map_err(|e| format!("Failed to initialize database schema: {e}"))?;
+
+        // Versions up to 0.1.6 did not store the picture size.
+        for column in ["width", "height"] {
+            let known = conn
+                .prepare(&format!("SELECT {column} FROM history LIMIT 0"))
+                .is_ok();
+            if !known {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE history ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                ))
+                .map_err(|e| format!("Failed to update the history table: {e}"))?;
+            }
+        }
 
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -67,16 +96,16 @@ impl HistoryDb {
                 id, input_path, output_path, file_name,
                 original_bytes, compressed_bytes, saved_bytes, reduction_pct,
                 codec, profile, encoder, duration_sec, elapsed_sec,
-                completed_at, deleted_original
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                completed_at, deleted_original, width, height
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
             ",
             params![
                 record.id,
                 record.input_path,
                 record.output_path,
                 record.file_name,
-                record.original_bytes as i64,
-                record.compressed_bytes as i64,
+                record.original_size_bytes as i64,
+                record.compressed_size_bytes as i64,
                 record.saved_bytes,
                 record.reduction_pct,
                 record.codec,
@@ -85,7 +114,9 @@ impl HistoryDb {
                 record.duration_sec,
                 record.elapsed_sec,
                 record.completed_at,
-                if record.deleted_original { 1 } else { 0 },
+                record.deleted_original as i64,
+                record.width,
+                record.height,
             ],
         )
         .map_err(|e| format!("Failed to insert history record: {e}"))?;
@@ -106,7 +137,7 @@ impl HistoryDb {
                     id, input_path, output_path, file_name,
                     original_bytes, compressed_bytes, saved_bytes, reduction_pct,
                     codec, profile, encoder, duration_sec, elapsed_sec,
-                    completed_at, deleted_original
+                    completed_at, deleted_original, width, height
                 FROM history
                 ORDER BY completed_at DESC
                 LIMIT ?1
@@ -124,8 +155,8 @@ impl HistoryDb {
                     input_path: row.get(1)?,
                     output_path: row.get(2)?,
                     file_name: row.get(3)?,
-                    original_bytes: original_bytes.max(0) as u64,
-                    compressed_bytes: compressed_bytes.max(0) as u64,
+                    original_size_bytes: original_bytes.max(0) as u64,
+                    compressed_size_bytes: compressed_bytes.max(0) as u64,
                     saved_bytes: row.get(6)?,
                     reduction_pct: row.get(7)?,
                     codec: row.get(8)?,
@@ -135,6 +166,8 @@ impl HistoryDb {
                     elapsed_sec: row.get(12)?,
                     completed_at: row.get(13)?,
                     deleted_original: deleted_original != 0,
+                    width: row.get(15)?,
+                    height: row.get(16)?,
                 })
             })
             .map_err(|e| format!("Failed to query history: {e}"))?;
@@ -170,7 +203,7 @@ impl HistoryDb {
                     COALESCE(SUM(saved_bytes), 0),
                     COALESCE(SUM(original_bytes), 0),
                     COALESCE(SUM(compressed_bytes), 0),
-                    COALESCE(AVG(reduction_pct), 0.0)
+                    COALESCE(SUM(saved_bytes) * 100.0 / NULLIF(SUM(original_bytes), 0), 0.0)
                 FROM history
                 ",
                 [],

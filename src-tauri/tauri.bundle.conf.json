@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": ["binaries/vidsize-ffmpeg", "binaries/vidsize-ffprobe"],
+    "resources": {
+      "../LICENSE": "licenses/VidSize-LICENSE.txt",
+      "binaries/FFmpeg-LICENSE.txt": "licenses/FFmpeg-LICENSE.txt",
+      "binaries/FFmpeg-NOTICE.txt": "licenses/FFmpeg-NOTICE.txt"
+    }
+  }
+}

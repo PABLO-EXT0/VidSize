@@ -1,25 +1,7 @@
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::types::MediaInfo;
 use crate::CoreError;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct MediaInfo {
-    pub path: String,
-    pub file_name: String,
-    pub duration_sec: f64,
-    pub size_bytes: u64,
-    pub width: u32,
-    pub height: u32,
-    pub fps: f64,
-    pub bitrate_bps: u64,
-    pub video_codec: String,
-    pub pix_fmt: String,
-    pub is_10bit_hdr: bool,
-    pub audio_codec: Option<String>,
-    pub audio_bitrate_bps: Option<u64>,
-    pub has_audio: bool,
-}
 
 /// Parses the JSON output produced by:
 /// `ffprobe -v quiet -print_format json -show_format -show_streams <path>`
@@ -42,14 +24,20 @@ pub fn parse_ffprobe_json(
 
     let format = root.get("format");
 
-    let width = video_stream
+    let coded_width = video_stream
         .get("width")
         .and_then(parse_u64)
         .unwrap_or(0) as u32;
-    let height = video_stream
+    let coded_height = video_stream
         .get("height")
         .and_then(parse_u64)
         .unwrap_or(0) as u32;
+    // Phones store upright video sideways with a note to turn it.
+    let (width, height) = if is_sideways(video_stream) {
+        (coded_height, coded_width)
+    } else {
+        (coded_width, coded_height)
+    };
 
     let fps = video_stream
         .get("avg_frame_rate")
@@ -62,11 +50,8 @@ pub fn parse_ffprobe_json(
         .and_then(|f| f.get("duration"))
         .and_then(parse_f64)
         .or_else(|| video_stream.get("duration").and_then(parse_f64))
+        .filter(|d| d.is_finite() && *d > 0.0)
         .unwrap_or(0.0);
-
-    if !duration_sec.is_finite() || duration_sec < 0.0 {
-        return Err(CoreError::InvalidDuration(duration_sec));
-    }
 
     let video_codec = video_stream
         .get("codec_name")
@@ -86,7 +71,12 @@ pub fn parse_ffprobe_json(
         .unwrap_or("")
         .to_lowercase();
 
-    let is_10bit_hdr = is_10bit_or_hdr(&pix_fmt, &color_transfer);
+    let is_hdr = matches!(color_transfer.as_str(), "smpte2084" | "arib-std-b67");
+    let is_10bit = is_high_depth(&pix_fmt);
+    let is_interlaced = video_stream
+        .get("field_order")
+        .and_then(Value::as_str)
+        .is_some_and(|f| matches!(f, "tt" | "bb" | "tb" | "bt"));
 
     let bitrate_bps = format
         .and_then(|f| f.get("bit_rate"))
@@ -129,46 +119,59 @@ pub fn parse_ffprobe_json(
         bitrate_bps,
         video_codec,
         pix_fmt,
-        is_10bit_hdr,
+        is_10bit,
+        is_hdr,
+        is_interlaced,
+        video_stream: video_stream.get("index").and_then(parse_u64).unwrap_or(0) as u32,
+        has_audio,
         audio_codec,
         audio_bitrate_bps,
-        has_audio,
+        audio_channels: audio_stream
+            .and_then(|s| s.get("channels"))
+            .and_then(parse_u64)
+            .unwrap_or(0) as u32,
+        audio_tracks: count_streams(streams, "audio"),
+        subtitle_tracks: count_streams(streams, "subtitle"),
     })
 }
 
+/// The first moving picture. Cover art does not count, so a song with a cover is not a video.
 fn select_video_stream(streams: &[Value]) -> Option<&Value> {
-    let mut fallback: Option<&Value> = None;
-    for stream in streams {
-        if stream.get("codec_type").and_then(Value::as_str) != Some("video") {
-            continue;
-        }
-        let attached_pic = stream
-            .get("disposition")
-            .and_then(|d| d.get("attached_pic"))
-            .and_then(parse_u64)
-            .unwrap_or(0);
-        if attached_pic == 0 {
-            return Some(stream);
-        }
-        if fallback.is_none() {
-            fallback = Some(stream);
-        }
-    }
-    fallback
+    streams.iter().find(|s| {
+        s.get("codec_type").and_then(Value::as_str) == Some("video")
+            && s.get("disposition")
+                .and_then(|d| d.get("attached_pic"))
+                .and_then(parse_u64)
+                .unwrap_or(0)
+                == 0
+    })
 }
 
-fn is_10bit_or_hdr(pix_fmt: &str, color_transfer: &str) -> bool {
-    let ten_bit_fmt = pix_fmt.contains("10le")
-        || pix_fmt.contains("10be")
-        || pix_fmt.contains("p010")
-        || pix_fmt.contains("p012")
-        || pix_fmt.contains("12le")
-        || pix_fmt.contains("12be")
-        || pix_fmt.contains("yuv420p10")
-        || pix_fmt.contains("yuv422p10")
-        || pix_fmt.contains("yuv444p10");
-    let hdr_transfer = matches!(color_transfer, "smpte2084" | "arib-std-b67");
-    ten_bit_fmt || hdr_transfer
+fn count_streams(streams: &[Value], kind: &str) -> u32 {
+    streams
+        .iter()
+        .filter(|s| s.get("codec_type").and_then(Value::as_str) == Some(kind))
+        .count() as u32
+}
+
+fn is_sideways(stream: &Value) -> bool {
+    let from_matrix = stream
+        .get("side_data_list")
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().find_map(|d| d.get("rotation").and_then(parse_f64)));
+    let from_tag = stream
+        .get("tags")
+        .and_then(|t| t.get("rotate"))
+        .and_then(parse_f64);
+    from_matrix
+        .or(from_tag)
+        .is_some_and(|deg| (deg.abs() / 90.0).round() as i64 % 2 == 1)
+}
+
+fn is_high_depth(pix_fmt: &str) -> bool {
+    ["10le", "10be", "12le", "12be", "p010", "p012", "p210", "p016"]
+        .iter()
+        .any(|depth| pix_fmt.contains(depth))
 }
 
 fn parse_fps(v: &Value) -> Option<f64> {
@@ -253,7 +256,7 @@ mod tests {
         assert_eq!(info.height, 2160);
         assert_eq!(info.video_codec, "hevc");
         assert_eq!(info.pix_fmt, "yuv420p10le");
-        assert!(info.is_10bit_hdr);
+        assert!(info.is_10bit && info.is_hdr);
         assert!((info.fps - 59.94005994).abs() < 0.01);
         assert!((info.duration_sec - 120.5).abs() < 0.001);
         assert_eq!(info.bitrate_bps, 25_200_000);
@@ -291,7 +294,7 @@ mod tests {
         assert_eq!(info.video_codec, "h264");
         assert_eq!(info.width, 1920);
         assert_eq!(info.height, 1080);
-        assert!(!info.is_10bit_hdr);
+        assert!(!info.is_10bit && !info.is_hdr);
         assert!(!info.has_audio);
         assert_eq!(info.audio_codec, None);
         assert_eq!(info.bitrate_bps, 8_000_000);
@@ -349,6 +352,29 @@ mod tests {
         }"#;
 
         let info = parse_ffprobe_json(json, "hlg.mp4", 10_000_000).unwrap();
-        assert!(info.is_10bit_hdr);
+        assert!(info.is_hdr && !info.is_10bit);
+    }
+
+    #[test]
+    fn upright_phone_video_is_taller_than_wide() {
+        for side in [
+            r#""side_data_list": [{ "side_data_type": "Display Matrix", "rotation": -90 }]"#,
+            r#""tags": { "rotate": "270" }"#,
+        ] {
+            let json = format!(
+                r#"{{"streams":[{{"codec_type":"video","codec_name":"hevc","width":3840,"height":2160,{side}}}],"format":{{"duration":"5"}}}}"#
+            );
+            let info = parse_ffprobe_json(&json, "IMG_1.mov", 1_000).unwrap();
+            assert_eq!((info.width, info.height), (2160, 3840));
+        }
+    }
+
+    #[test]
+    fn a_song_with_cover_art_is_not_a_video() {
+        let json = r#"{"streams":[
+            {"codec_type":"audio","codec_name":"mp3"},
+            {"codec_type":"video","codec_name":"mjpeg","width":500,"height":500,"disposition":{"attached_pic":1}}
+        ],"format":{"duration":"200"}}"#;
+        assert!(matches!(parse_ffprobe_json(json, "song.mp3", 1), Err(CoreError::NoVideoStream)));
     }
 }

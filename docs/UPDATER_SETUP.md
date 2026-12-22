@@ -101,8 +101,8 @@ Inside the **`release`** environment (**Settings → Environments → release �
 
 1. Pushing to `main` (or running **Actions → VidSize Build & Release → Run workflow** with `publish: true`) runs:
    - `prepare`: computes `0.1.${GITHUB_RUN_NUMBER}`, tag `vidsize-v${VERSION}`, and release notes.
-   - `build-linux`: fetches FFmpeg sidecars, stamps version, runs tests, builds unsigned `AppImage` (repacked with native-lib `AppRun`) and `.deb`.
-   - `build-windows`: fetches FFmpeg sidecars, stamps version, builds unsigned NSIS `setup.exe`.
+   - `build-linux`: fetches the pinned FFmpeg (checked by SHA-256), stamps version, runs tests, builds unsigned `AppImage` (repacked with native-lib `AppRun`) and `.deb` with FFmpeg inside, and checks that both programs are there and run.
+   - `build-windows`: fetches the pinned FFmpeg, stamps version, builds unsigned NSIS `setup.exe` with FFmpeg inside, installs it silently and runs both programs.
    - `build-android`: builds unsigned `aarch64` release APK.
 2. GitHub pauses the `publish` job awaiting approval from `PABLO-EXT0`.
 3. Once approved, `publish`:
@@ -123,3 +123,5 @@ Verify workflow YAML and sidecar script syntax locally before pushing:
 python3 -c "import yaml, glob; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')]"
 bash -n scripts/fetch-ffmpeg-sidecars.sh
 ```
+
+To move to a newer FFmpeg, change the release tag, version and SHA-256 values in both fetch scripts. Pick a month-end `autobuild-` tag from BtbN/FFmpeg-Builds, because daily tags are deleted much sooner. Its `checksums.sha256` file lists the values.

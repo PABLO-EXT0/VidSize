@@ -1,10 +1,5 @@
-const COMMANDS: &[&str] = &[
-    "probe_video",
-    "compress_video",
-    "cancel_compression",
-    "get_supported_encoders",
-    "install_verified_apk",
-];
+// Only Rust calls the plugin, so the interface is given no commands.
+const COMMANDS: &[&str] = &[];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS)

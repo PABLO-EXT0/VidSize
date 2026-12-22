@@ -1,15 +1,24 @@
 package com.vidsize.encoder
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.WindowManager
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.media3.common.util.UnstableApi
+import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
@@ -23,16 +32,28 @@ class ProbeVideoArgs {
 }
 
 @InvokeArg
+class ExtractFramesArgs {
+    lateinit var path: String
+    lateinit var atSec: DoubleArray
+    var width: Int? = null
+    var height: Int? = null
+    var maxHeight: Int? = null
+}
+
+@InvokeArg
 class CompressVideoArgs {
     lateinit var jobId: String
     lateinit var inputPath: String
-    var codec: String? = null
-    var targetBitrateBps: Long? = null
-    var targetHeight: Int? = null
-    var trimStartSec: Double? = null
-    var trimEndSec: Double? = null
-    var audioMode: String? = null
-    var outputName: String? = null
+    lateinit var outputPath: String
+    lateinit var codec: String
+    var videoBitrateBps: Long = 0
+    var width: Int? = null
+    var height: Int? = null
+    var startSec: Double? = null
+    var endSec: Double? = null
+    lateinit var audio: String
+    var hdr: String? = null
+    var onProgress: Channel? = null
 }
 
 @InvokeArg
@@ -41,71 +62,121 @@ class CancelCompressionArgs {
 }
 
 @InvokeArg
+class PublishVideoArgs {
+    lateinit var path: String
+    lateinit var displayName: String
+}
+
+@InvokeArg
+class DiscardVideoArgs {
+    lateinit var uri: String
+}
+
+@InvokeArg
+class OpenVideoArgs {
+    lateinit var uri: String
+}
+
+@InvokeArg
+class KeepAwakeArgs {
+    var on: Boolean = false
+}
+
+@InvokeArg
 class InstallVerifiedApkArgs {
     lateinit var apkPath: String
 }
 
+private const val STORAGE = "storage"
+
+/** Commands arrive on the main thread, so anything slow is handed to [io]. */
 @UnstableApi
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = [Manifest.permission.WRITE_EXTERNAL_STORAGE], alias = STORAGE)])
 class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
 
     private val transcoder by lazy { Media3Transcoder(activity.applicationContext) }
-    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val io = Executors.newFixedThreadPool(3)
 
-    @Command
-    fun probeVideo(invoke: Invoke) {
-        val args = invoke.parseArgs(ProbeVideoArgs::class.java)
-        ioExecutor.execute {
+    // The plugin outlives its first activity, so it follows whichever one is showing.
+    private var screen: Activity = activity
+    private var keepScreenOn = false
+
+    override fun onResume(activity: AppCompatActivity) {
+        screen = activity
+        applyKeepScreenOn()
+    }
+
+    private fun applyKeepScreenOn() {
+        if (keepScreenOn) {
+            screen.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            screen.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun inBackground(invoke: Invoke, work: () -> JSObject) {
+        io.execute {
             try {
-                val info = transcoder.probeVideo(args.path)
-                val ret = JSObject().apply {
-                    put("path", info.path)
-                    put("fileName", info.fileName)
-                    put("width", info.width)
-                    put("height", info.height)
-                    put("durationSec", info.durationSec)
-                    put("bitrateBps", info.bitrateBps)
-                    put("codec", info.codec)
-                    put("rotation", info.rotation)
-                    put("sizeBytes", info.sizeBytes)
-                    put("fps", info.fps)
-                    put("hasAudio", info.hasAudio)
-                    if (info.audioCodec != null) put("audioCodec", info.audioCodec)
-                    if (info.audioBitrateBps != null) put("audioBitrateBps", info.audioBitrateBps)
-                }
-                invoke.resolve(ret)
+                invoke.resolve(work())
+            } catch (e: VideoException) {
+                invoke.reject(e.message)
             } catch (e: Exception) {
-                invoke.reject("Failed to probe video: ${e.message ?: e::class.java.simpleName}")
+                invoke.reject("The phone could not do that: ${e.message ?: e.javaClass.simpleName}")
+            } catch (e: OutOfMemoryError) {
+                invoke.reject("The phone ran out of memory on this one.")
             }
         }
     }
 
     @Command
-    fun getSupportedEncoders(invoke: Invoke) {
-        ioExecutor.execute {
-            try {
-                val result = transcoder.getSupportedEncoders()
-                val encoderArray = JSArray()
-                for (enc in result.encoders) {
-                    val obj = JSObject().apply {
-                        put("name", enc.name)
-                        put("mimeType", enc.mimeType)
-                        put("isHardware", enc.isHardware)
-                        if (enc.maxWidth != null) put("maxWidth", enc.maxWidth)
-                        if (enc.maxHeight != null) put("maxHeight", enc.maxHeight)
-                    }
-                    encoderArray.put(obj)
-                }
-                val ret = JSObject().apply {
-                    put("hasHevc", result.hasHevc)
-                    put("hasH264", result.hasH264)
-                    put("hasAv1", result.hasAv1)
-                    put("encoders", encoderArray)
-                }
-                invoke.resolve(ret)
-            } catch (e: Exception) {
-                invoke.reject("Failed to query encoders: ${e.message ?: e::class.java.simpleName}")
+    fun getSupportedEncoders(invoke: Invoke) = inBackground(invoke) {
+        val list = JSArray()
+        for (encoder in transcoder.supportedEncoders()) {
+            list.put(JSObject().apply {
+                put("mimeType", encoder.mimeType)
+                put("isHardware", encoder.isHardware)
+            })
+        }
+        JSObject().apply {
+            put("encoders", list)
+            put("canTonemap", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        }
+    }
+
+    @Command
+    fun probeVideo(invoke: Invoke) {
+        val args = invoke.parseArgs(ProbeVideoArgs::class.java)
+        inBackground(invoke) {
+            val info = transcoder.probe(args.path)
+            JSObject().apply {
+                put("fileName", info.fileName)
+                put("width", info.width)
+                put("height", info.height)
+                put("durationSec", info.durationSec)
+                put("sizeBytes", info.sizeBytes)
+                put("bitrateBps", info.bitrateBps)
+                put("fps", info.fps)
+                put("videoCodec", info.videoCodec)
+                put("is10bit", info.is10Bit)
+                put("isHdr", info.isHdr)
+                put("videoStream", info.videoStream)
+                put("hasAudio", info.hasAudio)
+                info.audioCodec?.let { put("audioCodec", it) }
+                info.audioBitrateBps?.let { put("audioBitrateBps", it) }
+                put("audioChannels", info.audioChannels)
+                put("audioTracks", info.audioTracks)
+                put("subtitleTracks", info.subtitleTracks)
             }
+        }
+    }
+
+    @Command
+    fun extractFrames(invoke: Invoke) {
+        val args = invoke.parseArgs(ExtractFramesArgs::class.java)
+        inBackground(invoke) {
+            val frames = JSArray()
+            transcoder.frames(args.path, args.atSec, args.width, args.maxHeight, args.height).forEach { frames.put(it) }
+            JSObject().apply { put("frames", frames) }
         }
     }
 
@@ -115,105 +186,135 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
         val params = CompressParams(
             jobId = args.jobId,
             inputPath = args.inputPath,
-            codec = args.codec ?: "hevc",
-            targetBitrateBps = args.targetBitrateBps,
-            targetHeight = args.targetHeight,
-            trimStartSec = args.trimStartSec,
-            trimEndSec = args.trimEndSec,
-            audioMode = args.audioMode ?: "keep",
-            outputName = args.outputName,
+            outputPath = args.outputPath,
+            codec = args.codec,
+            videoBitrateBps = args.videoBitrateBps,
+            width = args.width,
+            height = args.height,
+            startSec = args.startSec,
+            endSec = args.endSec,
+            audio = args.audio,
+            hdr = args.hdr,
         )
-
-        transcoder.compressVideo(
-            params = params,
-            onProgress = { update ->
-                val event = JSObject().apply {
-                    put("jobId", update.jobId)
-                    put("progressPct", update.progressPct)
-                    put("state", update.state)
-                    put("elapsedMs", update.elapsedMs)
-                }
-                trigger("compressionProgress", event)
-            },
-            onSuccess = { result ->
-                val ret = JSObject().apply {
-                    put("jobId", result.jobId)
-                    put("outputUri", result.outputUri)
-                    put("outputPath", result.outputPath)
-                    put("outputSizeBytes", result.outputSizeBytes)
-                    put("durationSec", result.durationSec)
-                    put("width", result.width)
-                    put("height", result.height)
-                    put("codec", result.codec)
-                }
-                invoke.resolve(ret)
-            },
-            onError = { err ->
-                invoke.reject("Compression failed: ${err.message ?: err::class.java.simpleName}")
+        transcoder.compress(
+            params,
+            onProgress = { done -> args.onProgress?.send(JSObject().apply { put("progress", done) }) },
+            onDone = { result ->
+                result.fold(
+                    onSuccess = {
+                        invoke.resolve(JSObject().apply {
+                            put("sizeBytes", it.sizeBytes)
+                            put("videoCodec", it.videoCodec)
+                        })
+                    },
+                    onFailure = { invoke.reject(it.message) },
+                )
             },
         )
     }
 
     @Command
     fun cancelCompression(invoke: Invoke) {
-        val args = invoke.parseArgs(CancelCompressionArgs::class.java)
-        val cancelled = transcoder.cancelCompression(args.jobId)
-        val ret = JSObject().apply {
-            put("jobId", args.jobId)
-            put("cancelled", cancelled)
+        transcoder.cancel(invoke.parseArgs(CancelCompressionArgs::class.java).jobId)
+        invoke.resolve(JSObject())
+    }
+
+    @Command
+    fun publishVideo(invoke: Invoke) {
+        val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            requestPermissionForAlias(STORAGE, invoke, "storagePermissionCallback")
+        } else {
+            publish(invoke)
         }
-        invoke.resolve(ret)
+    }
+
+    @PermissionCallback
+    private fun storagePermissionCallback(invoke: Invoke) {
+        if (getPermissionState(STORAGE) == PermissionState.GRANTED) {
+            publish(invoke)
+        } else {
+            invoke.reject("VidSize needs permission to save videos. Allow it in your phone's settings.")
+        }
+    }
+
+    private fun publish(invoke: Invoke) {
+        val args = invoke.parseArgs(PublishVideoArgs::class.java)
+        inBackground(invoke) {
+            val saved = transcoder.publish(File(args.path), args.displayName)
+            JSObject().apply {
+                put("uri", saved.uri)
+                put("sizeBytes", saved.sizeBytes)
+            }
+        }
+    }
+
+    @Command
+    fun discardVideo(invoke: Invoke) {
+        val args = invoke.parseArgs(DiscardVideoArgs::class.java)
+        inBackground(invoke) {
+            transcoder.discard(args.uri)
+            JSObject()
+        }
+    }
+
+    @Command
+    fun openVideo(invoke: Invoke) {
+        val uri = Uri.parse(invoke.parseArgs(OpenVideoArgs::class.java).uri)
+        try {
+            activity.contentResolver.openFileDescriptor(uri, "r")!!.close()
+        } catch (e: Exception) {
+            invoke.reject("The file is no longer there. It may have been moved or deleted.")
+            return
+        }
+        try {
+            screen.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/mp4")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+            invoke.resolve(JSObject())
+        } catch (e: Exception) {
+            invoke.reject("No app on this phone could play the video.")
+        }
+    }
+
+    @Command
+    fun keepAwake(invoke: Invoke) {
+        keepScreenOn = invoke.parseArgs(KeepAwakeArgs::class.java).on
+        screen.runOnUiThread { applyKeepScreenOn() }
+        invoke.resolve(JSObject())
     }
 
     @Command
     fun installVerifiedApk(invoke: Invoke) {
         val args = invoke.parseArgs(InstallVerifiedApkArgs::class.java)
+        fun answer(launched: Boolean, message: String) = invoke.resolve(JSObject().apply {
+            put("launched", launched)
+            put("message", message)
+        })
         try {
-            val apkFile = File(args.apkPath)
-            if (!apkFile.exists() || !apkFile.isFile) {
-                invoke.reject("APK file not found: ${args.apkPath}")
+            val apk = File(args.apkPath)
+            if (!apk.isFile) {
+                invoke.reject("The downloaded update is missing. Try again.")
                 return
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                !activity.packageManager.canRequestPackageInstalls()
-            ) {
-                val settingsIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${activity.packageName}"),
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                activity.startActivity(settingsIntent)
-                invoke.resolve(
-                    JSObject().apply {
-                        put("launched", false)
-                        put(
-                            "message",
-                            "Please allow VidSize to install unknown apps, then tap Install Update again.",
-                        )
-                    }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
+                screen.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")),
                 )
+                answer(false, "Please allow VidSize to install unknown apps, then tap Install Update again.")
                 return
             }
-
-            val authority = "${activity.packageName}.vidsize.fileprovider"
-            val apkUri = FileProvider.getUriForFile(activity, authority, apkFile)
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
+            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.vidsize.fileprovider", apk)
+            screen.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            activity.startActivity(installIntent)
-
-            invoke.resolve(
-                JSObject().apply {
-                    put("launched", true)
-                    put("message", "Android package installer launched.")
-                }
-            )
+            })
+            answer(true, "Android package installer launched.")
         } catch (e: Exception) {
-            invoke.reject("Failed to launch APK installer: ${e.message ?: e::class.java.simpleName}")
+            invoke.reject("The installer did not open: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

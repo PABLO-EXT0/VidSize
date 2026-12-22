@@ -1,81 +1,56 @@
-import { useEffect } from "react";
-import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
-import { useVidSizeStore } from "./store/useVidSizeStore";
-import { Sidebar } from "./components/Sidebar";
-import { DropZone } from "./components/DropZone";
-import { QueuePanel } from "./components/QueuePanel";
-import { SmartInspector } from "./components/SmartInspector";
-import { HistoryView } from "./components/HistoryView";
-import { ProfilesView } from "./components/ProfilesView";
-import { SettingsView } from "./components/SettingsView";
+import { usePress, type View } from "./store/press";
+import { Icon } from "./ui/parts";
+import { Press } from "./ui/Press";
+import { Settings } from "./ui/Settings";
+import { Shelf } from "./ui/Shelf";
 
-export function App() {
-  const init = useVidSizeStore((s) => s.init);
-  const activeTab = useVidSizeStore((s) => s.activeTab);
-  const toast = useVidSizeStore((s) => s.toast);
-  const dismissToast = useVidSizeStore((s) => s.dismissToast);
+const VIEWS: Record<View, string> = { press: "Press", shelf: "Shelf", settings: "Settings" };
 
-  useEffect(() => {
-    void init();
-  }, [init]);
-
+export default function App() {
+  const { view, go, toast, dragging, update, caps, pickVideos, pickFolder } = usePress();
+  const tabs = (Object.keys(VIEWS) as View[]).map((v) => (
+    <button
+      key={v}
+      type="button"
+      className={v === "settings" && update.info?.update_available ? "tab news" : "tab"}
+      aria-current={v === view ? "page" : undefined}
+      onClick={() => go(v)}
+    >
+      {VIEWS[v]}
+      {v === "settings" && update.info?.update_available && <span className="sr">, update ready</span>}
+    </button>
+  ));
   return (
-    <div className="obsidian-bg obsidian-grid h-full w-full relative overflow-hidden">
-      <div className="relative z-10 h-full w-full p-3 md:p-4 flex gap-3.5 pb-20 md:pb-4">
-        <Sidebar />
-
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col gap-3.5">
-          {activeTab === "queue" && (
-            <>
-              <DropZone />
-              <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(340px,0.92fr)] gap-3.5 overflow-y-auto xl:overflow-hidden obsidian-scroll">
-                <QueuePanel />
-                <SmartInspector />
-              </div>
-            </>
+    <div id="app" className={dragging ? "dropping" : undefined}>
+      <header className="top">
+        <div className="brand">
+          <img src="/icon.png" alt="" />
+          VidSize
+        </div>
+        <nav aria-label="Main">{tabs}</nav>
+        <div className="adds">
+          {caps.platform !== "android" && (
+            <button type="button" className="pill line round" aria-label="Add a folder" title="Add a folder" onClick={() => void pickFolder()}>
+              <Icon name="folder" />
+            </button>
           )}
-
-          {activeTab === "history" && <HistoryView />}
-          {activeTab === "profiles" && <ProfilesView />}
-          {activeTab === "settings" && <SettingsView />}
-        </main>
-      </div>
-
-      {/* Floating Glass Toast */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-20 md:bottom-5 right-4 md:right-5 z-50 max-w-sm rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 backdrop-blur-xl shadow-2xl border transition-all ${
-            toast.kind === "success"
-              ? "glass-emerald text-[#d1fae5]"
-              : toast.kind === "error"
-                ? "glass-crimson text-[#fee2e2]"
-                : "glass-panel text-[#f3efe6]"
-          }`}
-        >
-          {toast.kind === "success" ? (
-            <CheckCircle2 className="w-4 h-4 text-[#34d399] shrink-0" />
-          ) : toast.kind === "error" ? (
-            <AlertCircle className="w-4 h-4 text-[#f87171] shrink-0" />
-          ) : (
-            <Info className="w-4 h-4 text-[#e5c158] shrink-0" />
-          )}
-          <span className="text-[12.5px] font-medium flex-1">
-            {toast.message}
-          </span>
-          <button
-            type="button"
-            onClick={dismissToast}
-            aria-label="Dismiss notification"
-            className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5 opacity-75" />
+          <button type="button" className="pill" onClick={() => void pickVideos()}>
+            <Icon name="plus" />
+            Add videos
           </button>
         </div>
-      )}
+      </header>
+      {view === "press" ? <Press /> : view === "shelf" ? <Shelf /> : <Settings />}
+      <nav className="nav" aria-label="Main">
+        {tabs}
+      </nav>
+      <div role="status">
+        {toast && (
+          <div key={toast.id} className={toast.bad ? "toast bad" : "toast"}>
+            {toast.text}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
-
-export default App;
