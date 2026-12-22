@@ -7,6 +7,8 @@ use tokio::process::Command;
 pub fn command(program: &str) -> Command {
     let mut cmd = Command::new(program);
     cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    // SVT-AV1 prints its banner past `-loglevel`, which would read as a damaged file.
+    cmd.env("SVT_LOG", "1");
     // Inside an AppImage this points at bundled libraries that a system FFmpeg cannot use.
     if std::env::var_os("APPDIR").is_some() {
         cmd.env_remove("LD_LIBRARY_PATH");

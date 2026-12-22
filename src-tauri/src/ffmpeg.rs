@@ -9,7 +9,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::{Mutex, OnceCell};
 use vidsize_core::{
-    args::TONEMAP, build_passes, output_file_name, parse_ffprobe_json, plan, Codec, EncoderCaps, JobOptions,
+    args::TONEMAP, build_passes, output_file_name, parse_ffprobe_json, plan, plan::MB, Codec, EncoderCaps, JobOptions,
     MediaInfo, Note, Plan, Profile,
 };
 
@@ -223,7 +223,11 @@ impl FfmpegEngine {
         on_progress: OnProgress<'_>,
     ) -> Result<Finished, Stop> {
         let (media, options) = (&job.media, &job.options);
-        let caps = self.caps().await.encoding;
+        // Testing the graphics card can take a while, and a cancel should not wait for it.
+        let caps = tokio::select! {
+            caps = self.caps() => caps.encoding,
+            _ = control.cancelled() => return Err(Stop::Cancelled),
+        };
         let the_plan = plan(media, options, &caps);
         if !Path::new(&media.path).is_file() {
             return Err(fail("The original is no longer there. It may have been moved or renamed."));
@@ -261,7 +265,9 @@ impl FfmpegEngine {
             .probe_file(&partial.path.to_string_lossy())
             .await
             .map_err(|_| fail("The new file did not open, so it was thrown away. The original is untouched."))?;
-        let is_short = made.duration_sec < the_plan.duration_sec - (the_plan.duration_sec * 0.02).max(1.0);
+        // A second of slack, but never more than a fifth of a very short clip.
+        let slack = (the_plan.duration_sec * 0.02).max(1.0).min(the_plan.duration_sec * 0.2);
+        let is_short = made.duration_sec < the_plan.duration_sec - slack;
         if is_short && !warnings.is_empty() {
             return Err(fail(&format!(
                 "The file is damaged {} in, so nothing was saved. The original is untouched.",
@@ -272,15 +278,20 @@ impl FfmpegEngine {
             return Err(fail("It came out no smaller than the original, so nothing was saved. The original is untouched."));
         }
 
-        std::fs::File::open(&partial.path).and_then(|f| f.sync_all()).ok();
+        // Windows only flushes a file that is open for writing.
+        std::fs::File::options().write(true).open(&partial.path).and_then(|f| f.sync_all()).ok();
         let output_path = {
             let _naming = self.naming.lock().await;
+            if control.is_cancelled() {
+                return Err(Stop::Cancelled);
+            }
             let target = free_name(&folder, &output_file_name(media, options));
             std::fs::rename(&partial.path, &target).map_err(|e| fail(&format!("The new file could not be saved: {}", plain_io(&e))))?;
             partial.kept = true;
             target
         };
-        let lost_tracks = the_plan.notes.iter().any(|n| matches!(n, Note::ExtraAudioDropped | Note::SubtitlesDropped));
+        // Muting hides the note about extra sound tracks, but they are lost all the same.
+        let lost_tracks = media.audio_tracks > 1 || the_plan.notes.contains(&Note::SubtitlesDropped);
         Ok(Finished {
             output_path: output_path.to_string_lossy().into_owned(),
             size_bytes: made.size_bytes,
@@ -303,7 +314,12 @@ impl FfmpegEngine {
         control: &Control,
         on_progress: OnProgress<'_>,
     ) -> Result<String, Stop> {
-        let limit = (job.options.profile == Profile::Custom).then_some(the_plan.output_bytes);
+        // The number that was asked for. The planned size is bigger when it cannot be reached.
+        let limit = job
+            .options
+            .custom_target_mb
+            .filter(|mb| job.options.profile == Profile::Custom && *mb > 0.0)
+            .map(|mb| (mb * MB) as u64);
         let scratch = Scratch::new().map_err(Stop::Failed)?;
         let mut bps = the_plan.video_bps;
         for attempt in 0..3 {
@@ -450,10 +466,13 @@ impl FfmpegEngine {
         let fps = if media.fps > 0.0 { media.fps } else { 30.0 };
         let nth = (into * fps).floor() as u64;
         // Both sides are shown at the size of the original, so shrinking to 1080p is visible.
-        let width = media.width.min(1600);
+        // The height is worked out once: the shrunken copy could round differently.
+        let width = (media.width.min(1600) / 2 * 2).max(2);
+        let height = ((width as f64 * media.height as f64 / media.width.max(1) as f64 / 2.0).round() as u32 * 2).max(2);
         let view = |hdr: bool| {
             let tone = if hdr && caps.can_tonemap { format!("{TONEMAP},") } else { String::new() };
-            format!("select='gte(n,{nth})',{tone}scale={width}:-2:flags=bicubic,format=yuvj420p")
+            // `fps` first, so both sides count frames the same way even if the source's vary.
+            format!("fps={fps},select='gte(n,{nth})',{tone}scale={width}:{height}:flags=bicubic,format=yuvj420p")
         };
         let (from, len) = (format!("{start:.3}"), format!("{length:.3}"));
         let still_hdr = media.is_hdr && options.codec != Codec::H264;
@@ -479,15 +498,25 @@ impl Engine for FfmpegEngine {
 
     fn frames<'a>(&'a self, media: &'a MediaInfo, at: &'a [f64], height: u32) -> Task<'a, Result<Vec<String>, String>> {
         Box::pin(async move {
-            let tone = match self.caps.get() {
-                Some(c) if media.is_hdr && c.encoding.can_tonemap => format!("{TONEMAP},"),
-                _ => String::new(),
+            let tone = if media.is_hdr && self.caps().await.encoding.can_tonemap {
+                format!("{TONEMAP},")
+            } else {
+                String::new()
             };
             let filter = format!("{tone}scale=-2:'min({height},ih)',format=yuvj420p");
             let mut list = Vec::with_capacity(at.len());
             for t in at {
-                let t = format!("{:.3}", t.clamp(0.0, (media.duration_sec - 0.2).max(0.0)));
-                list.push(self.picture(&["-ss", &t, "-i", &media.path], media.video_stream, &filter).await?);
+                let t = t.clamp(0.0, (media.duration_sec - 0.2).max(0.0));
+                // Sound can outlast the picture, and slow video has long gaps: step back.
+                let mut shot = Err(String::new());
+                for back in [0.0, 1.5, t] {
+                    let at = format!("{:.3}", (t - back).max(0.0));
+                    shot = self.picture(&["-ss", &at, "-i", &media.path], media.video_stream, &filter).await;
+                    if shot.is_ok() {
+                        break;
+                    }
+                }
+                list.push(shot?);
             }
             Ok(list)
         })

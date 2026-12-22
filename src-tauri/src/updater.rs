@@ -37,7 +37,16 @@ pub struct Asset {
 }
 
 pub fn platform_key() -> String {
-    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    // Tauri's feed calls these `darwin` and `armv7`.
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "arm" => "armv7",
+        arch => arch,
+    };
+    format!("{os}-{arch}")
 }
 
 fn client(timeout: Duration) -> Result<reqwest::Client, String> {

@@ -33,11 +33,19 @@ struct Queue {
     saved_bytes: i64,
 }
 
+impl Queue {
+    fn is_empty(&self) -> bool {
+        self.running.is_empty() && self.waiting.is_empty()
+    }
+}
+
 struct Inner {
     engine: Arc<dyn Engine>,
     events: Arc<dyn Events>,
     history: HistoryDb,
     queue: Mutex<Queue>,
+    /// What `busy` was last told. Taken before `queue`, never while holding it.
+    told_busy: Mutex<bool>,
 }
 
 #[derive(Clone)]
@@ -46,7 +54,7 @@ pub struct Runner(Arc<Inner>);
 impl Runner {
     pub fn new(engine: Arc<dyn Engine>, events: Arc<dyn Events>, history: HistoryDb, limit: usize) -> Self {
         let queue = Mutex::new(Queue { limit: limit.clamp(1, 8), ..Default::default() });
-        Self(Arc::new(Inner { engine, events, history, queue }))
+        Self(Arc::new(Inner { engine, events, history, queue, told_busy: Mutex::new(false) }))
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -60,9 +68,8 @@ impl Runner {
     }
 
     pub fn enqueue(&self, jobs: Vec<EnqueueRequest>) {
-        let was_idle = {
+        {
             let mut q = self.queue();
-            let was_idle = q.running.is_empty() && q.waiting.is_empty();
             for job in jobs {
                 if q.running.contains_key(&job.id) || q.waiting.iter().any(|w| w.id == job.id) {
                     continue;
@@ -70,12 +77,19 @@ impl Runner {
                 self.0.events.status(JobStatusEvent::new(&job.id, JobStatus::Queued));
                 q.waiting.push_back(job);
             }
-            was_idle && !q.waiting.is_empty()
-        };
-        if was_idle {
-            self.0.events.busy(true);
         }
+        self.tell_busy();
         self.start_next();
+    }
+
+    /// Reports a change between idle and busy, in the order the changes happen.
+    fn tell_busy(&self) {
+        let mut told = self.0.told_busy.lock().unwrap_or_else(|e| e.into_inner());
+        let busy = !self.queue().is_empty();
+        if *told != busy {
+            *told = busy;
+            self.0.events.busy(busy);
+        }
     }
 
     fn start_next(&self) {
@@ -88,6 +102,8 @@ impl Runner {
                 let Some(job) = q.waiting.pop_front() else { return };
                 let control = Arc::new(Control::default());
                 q.running.insert(job.id.clone(), control.clone());
+                // Sent under the lock, so a pause cannot be reported before this.
+                self.0.events.status(JobStatusEvent::new(&job.id, JobStatus::Compressing));
                 (job, control)
             };
             let runner = self.clone();
@@ -96,7 +112,9 @@ impl Runner {
     }
 
     pub fn pause(&self, id: &str, paused: bool) -> Result<(), String> {
-        let control = self.queue().running.get(id).cloned().ok_or("This video is not being pressed right now")?;
+        // Held until the status is sent, so it can never arrive after the job's last one.
+        let q = self.queue();
+        let control = q.running.get(id).ok_or("This video is not being pressed right now")?;
         control.set_paused(paused).map_err(|e| format!("It could not be paused: {e}"))?;
         let status = if paused { JobStatus::Paused } else { JobStatus::Compressing };
         self.0.events.status(JobStatusEvent::new(id, status));
@@ -110,15 +128,15 @@ impl Runner {
             control.cancel();
         } else if let Some(at) = q.waiting.iter().position(|j| j.id == id) {
             q.waiting.remove(at);
-            drop(q);
             self.0.events.status(JobStatusEvent::new(id, JobStatus::Cancelled));
+            drop(q);
             self.finish_if_empty();
         }
     }
 
     pub fn is_busy(&self) -> bool {
         let q = self.queue();
-        !(q.running.is_empty() && q.waiting.is_empty())
+        !q.is_empty()
     }
 
     /// Stops everything and waits a moment for unfinished files to be removed.
@@ -136,7 +154,6 @@ impl Runner {
 
     async fn run(&self, job: EnqueueRequest, control: Arc<Control>) {
         let id = job.id.as_str();
-        self.0.events.status(JobStatusEvent::new(id, JobStatus::Compressing));
         let last_sent = Mutex::new(None::<Instant>);
         let on_progress = |done: f64, speed: Option<f64>| {
             let mut last = last_sent.lock().unwrap_or_else(|e| e.into_inner());
@@ -170,6 +187,8 @@ impl Runner {
                 event.note = done.note;
             }
             Err(Stop::Cancelled) => event.status = JobStatus::Cancelled,
+            // Whatever went wrong while stopping, the person asked for it to stop.
+            Err(Stop::Failed(_)) if control.is_cancelled() => event.status = JobStatus::Cancelled,
             Err(Stop::Failed(reason)) => {
                 event.status = JobStatus::Failed;
                 event.error_message = Some(reason);
@@ -186,8 +205,8 @@ impl Runner {
                 JobStatus::Failed => q.failed += 1,
                 _ => {}
             }
+            self.0.events.status(event);
         }
-        self.0.events.status(event);
         self.start_next();
         self.finish_if_empty();
     }
@@ -195,12 +214,12 @@ impl Runner {
     fn finish_if_empty(&self) {
         let (finished, failed, saved) = {
             let mut q = self.queue();
-            if !(q.running.is_empty() && q.waiting.is_empty()) {
+            if !q.is_empty() {
                 return;
             }
             (std::mem::take(&mut q.finished), std::mem::take(&mut q.failed), std::mem::take(&mut q.saved_bytes))
         };
-        self.0.events.busy(false);
+        self.tell_busy();
         if finished + failed > 0 {
             self.0.events.all_done(finished, failed, saved);
         }

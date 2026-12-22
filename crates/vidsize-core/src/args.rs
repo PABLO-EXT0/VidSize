@@ -4,7 +4,8 @@ use crate::plan::{can_copy_audio, Plan};
 use crate::types::{is_software, AudioMode, Codec, EncoderCaps, JobOptions, MediaInfo, Profile};
 
 /// Turns HDR into ordinary colour for H.264, which has no HDR that players agree on.
-pub const TONEMAP: &str = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv";
+/// HDR is always BT.2020, and saying so lets files that left it out be read.
+pub const TONEMAP: &str = "setparams=color_primaries=bt2020:colorspace=bt2020nc,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv";
 /// Statistics file for two-pass encodes, relative to the working directory the
 /// runner sets. A relative name avoids `C:` breaking x265's option list.
 pub const PASS_LOG: &str = "vidsize-pass";
@@ -164,5 +165,11 @@ pub fn output_file_name(media: &MediaInfo, options: &JobOptions) -> String {
         _ if media.file_name.is_empty() => "video",
         _ => &media.file_name,
     };
+    // Most file systems stop at 255 bytes, and the ending still has to fit.
+    let mut cut = stem.len().min(200);
+    while !stem.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let stem = &stem[..cut];
     format!("{stem}_vidsize_{}.mp4", options.profile.as_str())
 }

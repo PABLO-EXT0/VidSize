@@ -93,7 +93,10 @@ impl Control {
     }
 
     pub fn start_clock(&self) {
-        self.state().running_since = Some(Instant::now());
+        let mut s = self.state();
+        if !s.paused {
+            s.running_since = Some(Instant::now());
+        }
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), String> {
