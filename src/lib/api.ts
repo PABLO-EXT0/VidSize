@@ -20,6 +20,8 @@ export interface Handlers {
   onProgress: (event: JobProgressEvent) => void;
   /** Files dragged over the window, let go, or dragged away. */
   onDrag: (state: "over" | "gone", dropped?: string[]) => void;
+  /** Asked before the window closes. */
+  isBusy: () => boolean;
 }
 
 export interface Api {
@@ -52,10 +54,11 @@ const VIDEO_EXTENSIONS = [
 ];
 
 async function tauriApi(): Promise<Api> {
-  const [{ invoke }, { listen }, { getCurrentWebview }, { getVersion }, { open }, { openUrl }] = await Promise.all([
+  const [{ invoke }, { listen }, { getCurrentWebview }, { getCurrentWindow }, { getVersion }, { confirm, open }, { openUrl }] = await Promise.all([
     import("@tauri-apps/api/core"),
     import("@tauri-apps/api/event"),
     import("@tauri-apps/api/webview"),
+    import("@tauri-apps/api/window"),
     import("@tauri-apps/api/app"),
     import("@tauri-apps/plugin-dialog"),
     import("@tauri-apps/plugin-opener"),
@@ -87,13 +90,23 @@ async function tauriApi(): Promise<Api> {
         filters: [{ name: "Videos", extensions: [...VIDEO_EXTENSIONS, ...VIDEO_EXTENSIONS.map((e) => e.toUpperCase())] }],
       }),
     pickFolder: () => open({ directory: true }),
-    listen: async ({ onStatus, onProgress, onDrag }) => {
+    listen: async ({ onStatus, onProgress, onDrag, isBusy }) => {
       await Promise.all([
         listen<JobStatusEvent>("job-status", (e) => onStatus(e.payload)),
         listen<JobProgressEvent>("job-progress", (e) => onProgress(e.payload)),
         getCurrentWebview().onDragDropEvent(({ payload }) => {
           if (payload.type === "enter" || payload.type === "over") onDrag("over");
           else onDrag("gone", payload.type === "drop" ? payload.paths : undefined);
+        }),
+        getCurrentWindow().onCloseRequested(async (event) => {
+          if (!isBusy()) return;
+          const leave = await confirm("A video is still being pressed. Closing stops it. The original stays as it is.", {
+            title: "Close VidSize?",
+            kind: "warning",
+            okLabel: "Stop and close",
+            cancelLabel: "Keep going",
+          });
+          if (!leave) event.preventDefault();
         }),
       ]);
     },
@@ -105,12 +118,12 @@ let current: Promise<Api> | null = null;
 export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export function api(): Promise<Api> {
-  current ??= isTauri() ? tauriApi() : import("./standIn").then((m) => m.standIn());
+  current ??= import.meta.env.DEV && !isTauri() ? import("./standIn").then((m) => m.standIn()) : tauriApi();
   return current;
 }
 
 /** Lets tests supply their own. */
-export function useApi(replacement: Api): void {
+export function replaceApi(replacement: Api): void {
   current = Promise.resolve(replacement);
 }
 

@@ -82,6 +82,8 @@ interface State {
   setOptions(id: string, patch: Partial<JobOptions>): void;
   /** One drag for everything: close to a preset snaps to it, anything else is an exact size. */
   setSize(id: string, bytes: number, snap?: number): void;
+  /** The plate was dragged to this share of the original. */
+  dragTo(id: string, share: number): void;
   setTrim(id: string, start: number, end: number): void;
   /** Applies the fix the warning offers. */
   fix(id: string): void;
@@ -117,13 +119,12 @@ export function planOf(job: Job, caps: HardwareCaps): Plan {
 export const isReady = (job: Job, caps: HardwareCaps): boolean =>
   job.state === "ready" && planOf(job, caps).guard === "safe" && planOf(job, caps).encoder !== null;
 
-/** MB as shown and typed: one decimal below 20 MB, whole numbers above. */
-export const tidyMb = (bytes: number): number => {
-  const mb = bytes / MB;
-  return Math.max(0.1, mb < 20 ? Math.round(mb * 10) / 10 : Math.round(mb));
-};
+/** MB as shown and typed: finer steps for small files. */
+const steps = (bytes: number): number => (bytes < 2 * MB ? 100 : bytes < 20 * MB ? 10 : 1);
+export const tidyMb = (bytes: number): number =>
+  Math.max(0.01, Math.round((bytes / MB) * steps(bytes)) / steps(bytes));
 /** Rounded up, so a size chosen to be safe stays safe. */
-const safeMb = (bytes: number): number => (bytes < 20 * MB ? Math.ceil((bytes / MB) * 10) / 10 : Math.ceil(bytes / MB));
+const safeMb = (bytes: number): number => Math.ceil((bytes / MB) * steps(bytes)) / steps(bytes);
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let counter = 0;
@@ -221,6 +222,7 @@ export const usePress = create<State>((set, get) => {
       await a.listen({
         onStatus,
         onProgress,
+        isBusy: () => get().jobs.some(isBusy),
         onDrag: (state, dropped) => {
           set({ dragging: state === "over" });
           if (dropped?.length) void get().addPaths(dropped);
@@ -273,7 +275,13 @@ export const usePress = create<State>((set, get) => {
             error: null,
             poster: null,
             strip: [],
-          }));
+          }))
+          .map((job) => {
+            // Where the usual size would break up, start at the smallest that looks right.
+            const { guard, floor_bytes } = planOf(job, get().caps);
+            if (guard === "safe" || guard === "leave") return job;
+            return { ...job, options: { ...job.options, profile: "custom", custom_target_mb: safeMb(floor_bytes * 1.02) } } satisfies Job;
+          });
         const again = good.length > fresh.length ? get().jobs.find((j) => j.media.path === good[0].path) : undefined;
         set((s) => ({ jobs: [...s.jobs, ...fresh], selected: fresh[0]?.id ?? again?.id ?? s.selected }));
 
@@ -327,6 +335,19 @@ export const usePress = create<State>((set, get) => {
       if (job.options.profile !== "custom" || job.options.custom_target_mb !== mb) {
         get().setOptions(id, { profile: "custom", custom_target_mb: mb });
       }
+    },
+
+    dragTo: (id, share) => {
+      const job = find(id);
+      if (!job) return;
+      const p = planOf(job, get().caps);
+      const at = Math.min(0.98, Math.max(0.012, share));
+      const limit = p.floor_bytes / p.source_bytes;
+      // The red stops hold until you push well past them.
+      if (p.guard !== "leave" && at < limit * 1.02 && at > limit * 0.5) {
+        const mb = safeMb(p.floor_bytes * 1.002);
+        if (job.options.custom_target_mb !== mb) get().setOptions(id, { profile: "custom", custom_target_mb: mb });
+      } else get().setSize(id, at * p.source_bytes);
     },
 
     setTrim: (id, start, end) => {

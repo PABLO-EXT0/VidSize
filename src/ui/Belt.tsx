@@ -1,0 +1,65 @@
+import { bytes } from "../lib/format";
+import { isBusy, isReady, planOf, usePress, type Job } from "../store/press";
+
+export function Belt() {
+  const { jobs, selected, caps, ready, select, pressAll, clearDone } = usePress();
+  const waiting = ready ? jobs.filter((j) => isReady(j, caps)).length : 0;
+  return (
+    <div className="belt">
+      <ul aria-label="Queue">
+        {jobs.map((job) => (
+          <Slab key={job.id} job={job} selected={job.id === selected} onSelect={() => select(job.id)} />
+        ))}
+      </ul>
+      {waiting > 1 || (waiting === 1 && jobs.length > 1) ? (
+        <button type="button" className="pill" onClick={() => void pressAll()}>
+          Press all {waiting}
+        </button>
+      ) : (
+        jobs.some((j) => j.state === "success") && (
+          <button type="button" className="pill" onClick={clearDone}>
+            Clear done
+          </button>
+        )
+      )}
+    </div>
+  );
+}
+
+function Slab({ job, selected, onSelect }: { job: Job; selected: boolean; onSelect: () => void }) {
+  const plan = planOf(
+    job,
+    usePress((s) => s.caps),
+  );
+  const bad = job.state === "failed" || (job.state === "ready" && plan.guard !== "safe");
+  const tag = {
+    ready: { safe: null, leave: "Leave it", tight: "Too small", downscale: "Too small" }[plan.guard],
+    queued: "Waiting",
+    compressing: `${Math.floor(job.progress)}%`,
+    paused: "Paused",
+    success: "Done",
+    failed: "Jammed",
+  }[job.state];
+  return (
+    <li>
+      <button
+        type="button"
+        className={`slab${bad ? " bad" : ""}${job.state === "success" ? " done" : ""}`}
+        aria-pressed={selected}
+        onClick={onSelect}
+        ref={(el) => {
+          if (el && selected) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }}
+      >
+        {job.strip[2] && <img alt="" src={job.strip[2]} />}
+        {tag && <em>{tag}</em>}
+        <span>
+          <b>{job.media.file_name}</b>
+          <s>{bytes(plan.source_bytes)} → </s>
+          {bytes(job.output?.size ?? plan.output_bytes)}
+        </span>
+        {isBusy(job) && <i style={{ width: `${job.progress}%` }} />}
+      </button>
+    </li>
+  );
+}
