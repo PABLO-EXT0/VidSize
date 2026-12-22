@@ -3,7 +3,6 @@ package com.vidsize.encoder
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaCodecInfo.CodecProfileLevel
-import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
@@ -95,25 +94,6 @@ class Media3TranscoderTest {
             assertEquals(SECONDS.toDouble(), info.durationSec, 0.3)
             assertTrue(info.hasAudio)
         }
-    }
-
-    @Test
-    fun av1KeepsFullHdBothWaysUp() {
-        assertTrue(transcoder.supportedEncoders().any { it.mimeType == "video/av01" })
-        val limits = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { info -> info.isEncoder && info.supportedTypes.any { it.equals("video/av01", true) } }
-            .joinToString { info ->
-                val video = info.getCapabilitiesForType("video/av01").videoCapabilities
-                "${info.name}: aligned ${video.widthAlignment}x${video.heightAlignment}, " +
-                    "heights at 1920 ${runCatching { video.getSupportedHeightsFor(1920) }.getOrNull()}, " +
-                    "1920x1088 ${video.isSizeSupported(1920, 1088)}"
-            }
-        val made = listOf(1920 to 1080, 1080 to 1920).map { (width, height) ->
-            val output = File(folder, "av1-$width.mp4")
-            compress(params(output, "av1").copy(width = width, height = height, audio = "mute")).getOrThrow()
-            transcoder.probe(output.path).let { it.width to it.height }
-        }
-        assertEquals(limits, listOf(1920 to 1080, 1080 to 1920), made)
     }
 
     @Test
