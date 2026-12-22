@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { bytes } from "../lib/format";
 import { isBusy, isReady, planOf, usePress, type Job } from "../store/press";
 
@@ -31,6 +32,12 @@ function Slab({ job, selected, onSelect }: { job: Job; selected: boolean; onSele
     job,
     usePress((s) => s.caps),
   );
+  const slab = useRef<HTMLButtonElement>(null);
+  // Only when the selection moves: progress redraws the slabs all the time, and
+  // scrolling on each of those would pull the belt out from under a finger.
+  useEffect(() => {
+    if (selected) slab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selected]);
   const bad = job.state === "failed" || (job.state === "ready" && plan.guard !== "safe");
   const tag = {
     ready: { safe: null, leave: "Leave it", tight: "Too small", downscale: "Too small" }[plan.guard],
@@ -47,9 +54,7 @@ function Slab({ job, selected, onSelect }: { job: Job; selected: boolean; onSele
         className={`slab${bad ? " bad" : ""}${job.state === "success" ? " done" : ""}`}
         aria-pressed={selected}
         onClick={onSelect}
-        ref={(el) => {
-          if (el && selected) el.scrollIntoView({ block: "nearest", inline: "nearest" });
-        }}
+        ref={slab}
       >
         {job.strip[2] && <img alt="" src={job.strip[2]} />}
         {tag && <em>{tag}</em>}
