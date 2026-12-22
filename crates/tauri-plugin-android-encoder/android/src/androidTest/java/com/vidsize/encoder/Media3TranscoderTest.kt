@@ -3,6 +3,7 @@ package com.vidsize.encoder
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
@@ -82,7 +83,7 @@ class Media3TranscoderTest {
 
     @Test
     fun aLowBitrateMakesASmallerFileOfTheSameLength() {
-        for (codec in listOf("h264", "hevc")) {
+        for (codec in listOf("h264", "hevc", "av1")) {
             val output = File(folder, "$codec.mp4")
             val done = compress(params(output, codec)).getOrThrow()
             assertEquals(codec, done.videoCodec)
@@ -94,6 +95,16 @@ class Media3TranscoderTest {
             assertEquals(SECONDS.toDouble(), info.durationSec, 0.3)
             assertTrue(info.hasAudio)
         }
+    }
+
+    @Test
+    fun av1IsOfferedAndTakesFullHdBothWaysUp() {
+        assertTrue(transcoder.supportedEncoders().any { it.mimeType == "video/av01" })
+        val sizes = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { info -> info.isEncoder && info.supportedTypes.any { it.equals("video/av01", true) } }
+            .map { it.getCapabilitiesForType("video/av01").videoCapabilities }
+        assertTrue(sizes.any { it.isSizeSupported(1920, 1080) })
+        assertTrue(sizes.any { it.isSizeSupported(1080, 1920) })
     }
 
     @Test

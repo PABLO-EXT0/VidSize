@@ -12,7 +12,7 @@ export const MIN_TRIM_SEC = 0.5;
 const ENCODERS: Record<Codec, string[]> = {
   hevc: ["hevc_mediacodec", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_vaapi", "libx265"],
   h264: ["h264_mediacodec", "h264_nvenc", "h264_qsv", "h264_amf", "h264_vaapi", "libx264"],
-  av1: ["av1_mediacodec", "av1_nvenc", "av1_qsv", "av1_amf", "av1_vaapi", "libsvtav1"],
+  av1: ["av1_mediacodec", "av1_nvenc", "av1_qsv", "av1_amf", "av1_vaapi", "libsvtav1", "libaom-av1"],
 };
 const RATIO: Record<Profile, number> = { large: 0.52, medium: 0.34, small: 0.2, custom: 0.34 };
 const FLOOR: Record<Codec, number> = { hevc: 0.038, h264: 0.055, av1: 0.028 };

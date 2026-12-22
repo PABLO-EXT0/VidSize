@@ -25,7 +25,9 @@ const NOTES: Record<Note, string | null> = {
   extra_audio_dropped: "Only the first sound track is kept.",
   subtitles_dropped: "Subtitles are left out.",
 };
-export const notes = (p: Plan): string[] => p.notes.flatMap((n) => NOTES[n] ?? []);
+const PHONE_PROCESSOR = "This phone's video chip cannot make this codec, so the processor does it. It takes much longer.";
+export const notes = (p: Plan, phone = false): string[] =>
+  p.notes.flatMap((n) => (phone && n === "processor_only" ? PHONE_PROCESSOR : (NOTES[n] ?? [])));
 
 export function verdict(media: MediaInfo, p: Plan): { title: string; why: string } {
   switch (p.guard) {
@@ -56,7 +58,7 @@ const FAMILIES: [suffix: string, name: string][] = [
   ["_vaapi", "VAAPI"],
   ["_mediacodec", "Phone chip"],
 ];
-const SOFTWARE: Record<string, string> = { libx265: "Processor H.265", libx264: "Processor H.264", libsvtav1: "Processor AV1" };
+const SOFTWARE: Record<string, string> = { libx265: "Processor H.265", libx264: "Processor H.264", libsvtav1: "Processor AV1", "libaom-av1": "Processor AV1" };
 
 /** Everything that passed its test here, graphics cards first. */
 export function machine(caps: HardwareCaps): { title: string; about: string; list: string[] } {

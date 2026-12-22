@@ -106,7 +106,9 @@ class Media3Transcoder(private val context: Context) {
     private val jobs = HashMap<String, Job>()
 
     fun supportedEncoders(): List<Encoder> {
-        val wanted = setOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264, MimeTypes.VIDEO_AV1)
+        val wanted = mutableSetOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264)
+        // Before Android 14 an MP4 cannot be written with AV1 inside, whatever the encoder.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) wanted.add(MimeTypes.VIDEO_AV1)
         return MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder }
             .flatMap { info ->
