@@ -229,7 +229,7 @@ describe("long names on the shelf", () => {
 it("presses AV1 on the processor on a phone with no AV1 chip, and says so", () => {
   const p = planFor(
     clip("a.mp4"),
-    { profile: "medium", codec: "av1", audio_mode: "keep", downscale_1080: false, delete_original: false },
+    { profile: "medium", custom_target_mb: null, codec: "av1", audio_mode: "keep", trim_start_sec: null, trim_end_sec: null, downscale_1080: false, output_dir: null, delete_original: false },
     { encoders: ["hevc_mediacodec", "libaom-av1"], vaapi_device: null, can_tonemap: true },
   );
   expect(p.encoder).toBe("libaom-av1");
