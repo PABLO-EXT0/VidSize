@@ -34,6 +34,8 @@ export interface Api {
   pause(id: string): Promise<void>;
   resume(id: string): Promise<void>;
   cancel(id: string): Promise<void>;
+  pauseAll(): Promise<void>;
+  resumeAll(): Promise<void>;
   history(): Promise<HistoryRecord[]>;
   clearHistory(): Promise<void>;
   stats(): Promise<LifetimeStats>;
@@ -73,6 +75,8 @@ async function tauriApi(): Promise<Api> {
     pause: (jobId) => invoke("pause_job", { jobId }),
     resume: (jobId) => invoke("resume_job", { jobId }),
     cancel: (jobId) => invoke("cancel_job", { jobId }),
+    pauseAll: () => invoke("pause_all_jobs"),
+    resumeAll: () => invoke("resume_all_jobs"),
     history: () => invoke("get_history"),
     clearHistory: () => invoke("clear_history"),
     stats: () => invoke("get_stats"),

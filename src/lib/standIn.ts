@@ -82,6 +82,7 @@ export function standIn(): Api {
   };
   let history: HistoryRecord[] = [];
   let on: Handlers | null = null;
+  let held = false;
   const running = new Map<string, "on" | "paused">();
   const status = (job_id: string, state: Parameters<Handlers["onStatus"]>[0]["status"], more = {}) =>
     on?.onStatus({
@@ -117,7 +118,7 @@ export function standIn(): Api {
           status(id, "compressing");
           for (let pct = 0; pct < 100; pct += 2) {
             await wait(80);
-            while (running.get(id) === "paused") await wait(80);
+            while (held || running.get(id) === "paused") await wait(80);
             if (!running.has(id)) return status(id, "cancelled");
             on?.onProgress({ job_id: id, progress_pct: pct, speed: 3.2, eta_sec: (100 - pct) / 25 });
           }
@@ -160,6 +161,17 @@ export function standIn(): Api {
       status(id, "compressing");
     },
     cancel: async (id) => void running.delete(id),
+    pauseAll: async () => {
+      held = true;
+      for (const id of running.keys()) status(id, "paused");
+    },
+    resumeAll: async () => {
+      held = false;
+      for (const id of running.keys()) {
+        running.set(id, "on");
+        status(id, "compressing");
+      }
+    },
     history: async () => history,
     clearHistory: async () => void (history = []),
     stats: async () => {

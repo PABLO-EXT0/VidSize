@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
 import { bytes } from "../lib/format";
 import { isBusy, isReady, planOf, usePress, type Job } from "../store/press";
+import { Icon } from "./parts";
 
 export function Belt() {
-  const { jobs, selected, caps, ready, select, pressAll, clearDone } = usePress();
+  const { jobs, selected, held, caps, ready, select, startAll, pauseAll, clearDone } = usePress();
   const waiting = ready ? jobs.filter((j) => isReady(j, caps)).length : 0;
+  const busy = jobs.filter(isBusy);
+  const stopped = busy.length > 0 && busy.every((j) => j.state === "paused" || (held && j.state === "queued"));
   return (
     <div className="belt">
       <ul aria-label="Queue">
@@ -12,17 +15,35 @@ export function Belt() {
           <Slab key={job.id} job={job} selected={job.id === selected} onSelect={() => select(job.id)} />
         ))}
       </ul>
-      {waiting > 1 || (waiting === 1 && jobs.length > 1) ? (
-        <button type="button" className="pill" onClick={() => void pressAll()}>
-          Press all {waiting}
-        </button>
-      ) : (
-        jobs.some((j) => j.state === "success") && (
-          <button type="button" className="pill" onClick={clearDone}>
-            Clear done
+      <div className="run">
+        {stopped ? (
+          <button type="button" className="pill" onClick={() => void startAll()}>
+            <Icon name="play" />
+            Start all
           </button>
-        )
-      )}
+        ) : (
+          <>
+            {(waiting > 1 || (waiting === 1 && jobs.length > 1)) && (
+              <button type="button" className="pill" onClick={() => void startAll()}>
+                Start all {waiting}
+              </button>
+            )}
+            {busy.length > 0 ? (
+              <button type="button" className="pill" onClick={() => void pauseAll()}>
+                <Icon name="pause" />
+                Pause all
+              </button>
+            ) : (
+              waiting < 2 &&
+              jobs.some((j) => j.state === "success") && (
+                <button type="button" className="pill" onClick={clearDone}>
+                  Clear done
+                </button>
+              )
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -32,6 +53,7 @@ function Slab({ job, selected, onSelect }: { job: Job; selected: boolean; onSele
     job,
     usePress((s) => s.caps),
   );
+  const held = usePress((s) => s.held);
   const slab = useRef<HTMLButtonElement>(null);
   // Only when the selection moves: progress redraws the slabs all the time, and
   // scrolling on each of those would pull the belt out from under a finger.
@@ -41,7 +63,7 @@ function Slab({ job, selected, onSelect }: { job: Job; selected: boolean; onSele
   const bad = job.state === "failed" || (job.state === "ready" && plan.guard !== "safe");
   const tag = {
     ready: { safe: null, leave: "Leave it", tight: "Too small", downscale: "Too small" }[plan.guard],
-    queued: "Waiting",
+    queued: held ? "Paused" : "Waiting",
     compressing: `${Math.floor(job.progress)}%`,
     paused: "Paused",
     success: "Done",

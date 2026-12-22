@@ -326,3 +326,65 @@ async fn a_failing_graphics_card_falls_back_to_the_processor() {
     assert_eq!(done.encoder.as_deref(), Some("libx264"));
     assert!(done.note.unwrap().contains("processor"));
 }
+
+#[tokio::test]
+async fn pause_all_holds_the_line_until_resumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "640x360", 6);
+    let bench = bench(1);
+    bench.runner.enqueue(vec![
+        job("a", &source, options(Codec::Hevc)).await,
+        job("b", &source, options(Codec::Hevc)).await,
+    ]);
+    until("progress", || bench.seen.has_progress("a")).await;
+    bench.runner.hold_all(true).unwrap();
+    // Neither a bigger limit nor anything new starts while held.
+    bench.runner.set_limit(3);
+    bench.runner.enqueue(vec![job("c", &source, options(Codec::Hevc)).await]);
+    assert_eq!(bench.seen.history_of("a"), [Queued, Compressing, Paused]);
+    assert_eq!(bench.seen.history_of("b"), [Queued]);
+    assert_eq!(bench.seen.history_of("c"), [Queued]);
+    bench.runner.resume_all().unwrap();
+    for id in ["a", "b", "c"] {
+        assert_eq!(bench.end_of(id).await.status, Success);
+    }
+}
+
+/// The phone's encoder cannot freeze, so a running job is stopped and redone.
+#[tokio::test]
+async fn pause_all_without_freezing_starts_the_job_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "in.mp4", "640x360", 6);
+    let bench = bench(1);
+    bench.runner.enqueue(vec![job("a", &source, options(Codec::Hevc)).await]);
+    until("progress", || bench.seen.has_progress("a")).await;
+    bench.runner.hold_all(false).unwrap();
+    until("the queue to stop working", || *bench.seen.busy.lock().unwrap() == [true, false]).await;
+    assert!(bench.runner.is_busy(), "the job is still in the line");
+    assert!(bench.seen.ended("a").is_none());
+    assert_eq!(names(dir.path()), ["in.mp4"]);
+    bench.runner.resume_all().unwrap();
+    assert_eq!(bench.end_of("a").await.status, Success);
+    assert_eq!(bench.seen.history_of("a"), [Queued, Compressing, Queued, Compressing, Success]);
+}
+
+#[tokio::test]
+async fn stopping_everything_held_ends_the_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = long_clip(dir.path());
+    let bench = bench(1);
+    bench.runner.enqueue(vec![
+        job("a", &source, options(Codec::Hevc)).await,
+        job("b", &source, options(Codec::Hevc)).await,
+    ]);
+    bench.runner.hold_all(false).unwrap();
+    // Stopped before it had finished being set aside.
+    bench.runner.cancel("a");
+    bench.runner.cancel("b");
+    assert_eq!(bench.end_of("a").await.status, Cancelled);
+    until("idle", || !bench.runner.is_busy()).await;
+    bench.runner.enqueue(vec![job("c", &source, options(Codec::Hevc)).await]);
+    assert!(bench.seen.history_of("c").contains(&Compressing));
+    bench.runner.cancel("c");
+    bench.end_of("c").await;
+}
