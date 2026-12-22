@@ -140,6 +140,8 @@ jobs:
         run: |
           npm ci
           npx tauri android init --ci
+          # The generated project carries Tauri's logo; put VidSize's icon over it.
+          cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
 
       - name: Build debug APK
         run: |
@@ -147,6 +149,12 @@ jobs:
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-debug*.apk' | head -n 1)
           test -n "$APK" || (echo "Missing built debug APK" && exit 1)
           ls -lh "$APK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*-debug*.apk
+          retention-days: 3
 
   test-android:
     name: Android Plugin Tests (emulator, API 34)

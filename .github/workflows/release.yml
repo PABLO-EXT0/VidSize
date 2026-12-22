@@ -339,6 +339,8 @@ jobs:
           if [ ! -d src-tauri/gen/android ]; then
             npx tauri android init --ci
           fi
+          # The generated project carries Tauri's logo; put VidSize's icon over it.
+          cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
           npx tauri android build --apk --target aarch64
           mkdir -p dist-artifacts
           APK_OUT="dist-artifacts/VidSize-${RELEASE_VERSION}-android-arm64.apk"
