@@ -930,6 +930,25 @@ h2,
   color: #a51f0e;
   font-weight: 600;
 }
+/* Large system text on a narrow phone: wrap, never run into the neighbour. */
+.set .seg {
+  flex-wrap: wrap;
+}
+.set .seg button {
+  flex: 1 0 auto;
+  padding: 0 10px;
+}
+.set .row:not(.col) {
+  flex-wrap: wrap;
+}
+.set .row:not(.col) > div:first-child {
+  flex: 1 1 170px;
+}
+.set .row > .seg,
+.set .row > .quiet {
+  flex: none;
+  max-width: 100%;
+}
 .quiet {
   height: 44px;
   padding: 0 18px;
@@ -942,8 +961,8 @@ h2,
   gap: 8px;
 }
 .hw li {
-  height: 34px;
-  padding: 0 13px;
+  min-height: 34px;
+  padding: 6px 13px;
   border-radius: 17px;
   background: #17130c12;
   font-size: 14px;
