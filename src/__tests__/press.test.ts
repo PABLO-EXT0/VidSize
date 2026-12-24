@@ -3,7 +3,7 @@ import cases from "../../crates/vidsize-core/fixtures/plan_cases.json";
 import { replaceApi, type Api, type Handlers } from "../lib/api";
 import { ends } from "../lib/format";
 import { plan as planFor } from "../lib/plan";
-import { planOf, usePress } from "../store/press";
+import { moveTarget, planOf, usePress } from "../store/press";
 import type { EnqueueRequest, JobStatus, MediaInfo } from "../types/vidsize";
 import { notes } from "../ui/words";
 
@@ -139,6 +139,52 @@ describe("the watched folder", () => {
     await s().refreshFolder();
     expect(s().folderProblem).toBe("The folder /v is gone.");
     expect(s().toast).toMatchObject({ bad: true, text: "The folder /v is gone." });
+  });
+});
+
+describe("moving a video out unshrunk", () => {
+  const to = (dir: string | null) => usePress.setState({ settings: { ...s().settings, output_dir: dir } });
+
+  it("is offered only with a folder to go to, and never for a phone's video", async () => {
+    await s().addPaths(["/v/a.mp4"]);
+    const offered = () => moveTarget(job(), s().settings, s().caps);
+    expect(offered()).toBeNull();
+    to("/out/VidSize output/");
+    expect(offered()).toBe("VidSize output");
+    to("/v/");
+    expect(offered()).toBeNull();
+    to("/out");
+    expect(moveTarget(job(), s().settings, { ...s().caps, platform: "android" })).toBeNull();
+  });
+  it("takes it off the list once moved, and holds it meanwhile", async () => {
+    let finish = (_: string) => {};
+    fake.moveToOutput = vi.fn(() => new Promise<string>((done) => (finish = done)));
+    await s().addPaths(["/v/a.mp4", "/v/b.mp4"]);
+    to("/out");
+    const id = job(0).id;
+    const moving = s().moveToOutput(id);
+    await s().press([id]);
+    s().remove(id);
+    void s().moveToOutput(id);
+    expect(sent).toHaveLength(0);
+    expect(s().jobs).toHaveLength(2);
+    await vi.waitFor(() => expect(fake.moveToOutput).toHaveBeenCalledTimes(1));
+    finish("/out/a (2).mp4");
+    await moving;
+    expect(s().jobs.map((j) => j.media.path)).toEqual(["/v/b.mp4"]);
+    expect(s().selected).toBe(job(0).id);
+    expect(s().toast?.text).toBe("Moved to out as a (2).mp4, so nothing was replaced");
+  });
+  it("keeps it on the list and says why when it cannot be moved", async () => {
+    fake.moveToOutput = async () => {
+      throw "There is not enough room in /out. The video stays where it was.";
+    };
+    await s().addPaths(["/v/a.mp4"]);
+    to("/out");
+    await s().moveToOutput(job().id);
+    expect(s().jobs).toHaveLength(1);
+    expect(job().moving).toBe(false);
+    expect(s().toast).toMatchObject({ bad: true, text: "There is not enough room in /out. The video stays where it was." });
   });
 });
 

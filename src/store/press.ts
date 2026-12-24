@@ -32,6 +32,8 @@ export interface Job {
   /** Set once the job succeeds. */
   output: { path: string; size: number; encoder: string; note: string | null; deletedOriginal: boolean } | null;
   error: string | null;
+  /** On its way to the "Save to" folder. Nothing else happens to it meanwhile. */
+  moving?: boolean;
 }
 
 export interface Toast {
@@ -111,6 +113,8 @@ interface State {
   /** Back in the tank with the same options. */
   reset(id: string): void;
   remove(id: string): void;
+  /** Moves the original, unshrunk, into the "Save to" folder and takes it off the list. */
+  moveToOutput(id: string): Promise<void>;
   clearDone(): void;
   preview(id: string): Promise<PreviewFrames>;
   showFile(path: string): Promise<void>;
@@ -133,8 +137,20 @@ export function planOf(job: Job, caps: HardwareCaps): Plan {
   return fresh;
 }
 
+const parts = (path: string) => path.replace(/[/\\]+$/, "").split(/[/\\]/);
+
+/** The name of the folder a video can be moved to, or null when there is no move to offer. */
+export function moveTarget(job: Job, settings: AppSettings, caps: HardwareCaps): string | null {
+  const to = settings.output_dir;
+  // A phone only hands over an address to read from, not a file that can be moved.
+  if (!to || caps.platform === "android" || job.media.path.startsWith("content:")) return null;
+  if (job.state !== "ready" && job.state !== "failed") return null;
+  if (parts(job.media.path).slice(0, -1).join("/") === parts(to).join("/")) return null;
+  return parts(to).pop() || to;
+}
+
 export const isReady = (job: Job, caps: HardwareCaps): boolean =>
-  job.state === "ready" && planOf(job, caps).guard === "safe" && planOf(job, caps).encoder !== null;
+  !job.moving && job.state === "ready" && planOf(job, caps).guard === "safe" && planOf(job, caps).encoder !== null;
 
 /** MB as shown and typed: finer steps for small files. */
 const steps = (bytes: number): number => (bytes < 2 * MB ? 100 : bytes < 20 * MB ? 10 : 1);
@@ -221,6 +237,16 @@ export const usePress = create<State>((set, get) => {
   };
   let looking: Promise<void> | null = null;
 
+  /** Takes a video off the list and chooses its neighbour. */
+  const drop = (id: string) => {
+    set((s) => {
+      const at = s.jobs.findIndex((j) => j.id === id);
+      const jobs = s.jobs.filter((j) => j.id !== id);
+      return { jobs, selected: s.selected === id ? ((jobs[at] ?? jobs[at - 1])?.id ?? null) : s.selected };
+    });
+    settle();
+  };
+
   const watch = () => {
     clearInterval(watchTimer);
     if (get().settings.watch_folder) watchTimer = setInterval(() => void get().refreshFolder(), WATCH_MS);
@@ -292,7 +318,7 @@ export const usePress = create<State>((set, get) => {
       await a.listen({
         onStatus,
         onProgress,
-        isBusy: () => get().jobs.some(isBusy),
+        isBusy: () => get().jobs.some((j) => isBusy(j) || j.moving),
         onDrag: (state, dropped, x) => {
           set({ dragging: state === "over", dropX: x ?? null });
           if (dropped?.length) void get().addPaths(dropped);
@@ -409,7 +435,7 @@ export const usePress = create<State>((set, get) => {
 
     setOptions: (id, patch) =>
       change(id, (j) =>
-        isBusy(j) ? {} : { options: { ...j.options, ...patch }, state: "ready", progress: 0, output: null, error: null },
+        isBusy(j) || j.moving ? {} : { options: { ...j.options, ...patch }, state: "ready", progress: 0, output: null, error: null },
       ),
 
     setSize: (id, bytes, snap = 0.02) => {
@@ -470,7 +496,7 @@ export const usePress = create<State>((set, get) => {
 
     press: async (ids) => {
       const { settings } = get();
-      const jobs = get().jobs.filter((j) => ids.includes(j.id) && !isBusy(j));
+      const jobs = get().jobs.filter((j) => ids.includes(j.id) && !isBusy(j) && !j.moving);
       if (!jobs.length) return;
       for (const j of jobs) {
         change(j.id, {
@@ -538,19 +564,33 @@ export const usePress = create<State>((set, get) => {
         get().say(reason(e), true);
       }
     },
-    reset: (id) => change(id, (j) => (isBusy(j) ? {} : { state: "ready", progress: 0, output: null, error: null })),
+    reset: (id) => change(id, (j) => (isBusy(j) || j.moving ? {} : { state: "ready", progress: 0, output: null, error: null })),
 
     remove: (id) => {
       const at = get().jobs.findIndex((j) => j.id === id);
-      if (at < 0) return;
+      if (at < 0 || get().jobs[at].moving) return;
       if (isBusy(get().jobs[at])) void get().stop(id);
       const { media } = get().jobs[at];
       void doneWith([{ path: media.path, size: media.size_bytes }]);
-      set((s) => {
-        const jobs = s.jobs.filter((j) => j.id !== id);
-        return { jobs, selected: s.selected === id ? ((jobs[at] ?? jobs[at - 1])?.id ?? null) : s.selected };
-      });
-      settle();
+      drop(id);
+    },
+    moveToOutput: async (id) => {
+      const job = find(id);
+      if (!job || job.moving || !moveTarget(job, get().settings, get().caps)) return;
+      change(id, { moving: true });
+      try {
+        const { path, size_bytes } = job.media;
+        const to = await (await api()).moveToOutput(path, size_bytes);
+        // The app has remembered this already; this covers a look at the folder under way.
+        passedOver.add(key(to, size_bytes));
+        drop(id);
+        const name = parts(to).pop();
+        const folder = parts(to).slice(-2)[0];
+        get().say(name === parts(path).pop() ? `Moved to ${folder}` : `Moved to ${folder} as ${name}, so nothing was replaced`);
+      } catch (e) {
+        change(id, { moving: false });
+        get().say(reason(e), true);
+      }
     },
     clearDone: () => {
       for (const j of get().jobs) if (j.state === "success") get().remove(j.id);
@@ -604,6 +644,7 @@ export const usePress = create<State>((set, get) => {
     installUpdate: async () => {
       const { info } = get().update;
       if (!info) return;
+      if (get().jobs.some((j) => j.moving)) return get().say("A video is still being moved. Update when it is there.", true);
       if (!info.can_install) {
         await (await api()).openPage(info.download_page).catch((e) => get().say(reason(e), true));
         return;

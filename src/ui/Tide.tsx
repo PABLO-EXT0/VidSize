@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bytes, ends, facts, time } from "../lib/format";
 import { MB } from "../lib/plan";
-import { isBusy, isReady, usePress } from "../store/press";
+import { isBusy, isReady, moveTarget, usePress } from "../store/press";
 import { sound } from "../tide/sound";
 import { tank } from "../tide/tank";
 import { Choices, type Open } from "./Choices";
@@ -151,9 +151,27 @@ function About({ v }: { v: View }) {
       </h1>
       <p>
         <span>{facts(media)}</span>
-        {!isBusy(v.job) && <Word onClick={() => usePress.getState().remove(v.id)}>Remove</Word>}
+        {!isBusy(v.job) && (
+          <Word disabled={v.job.moving} onClick={() => usePress.getState().remove(v.id)}>
+            Remove
+          </Word>
+        )}
+        {/* A video that is best left alone has this beside "Take it out" instead. */}
+        {!(v.phase === "ready" && v.plan.guard === "leave") && <MoveTo v={v} />}
       </p>
     </div>
+  );
+}
+
+/** Sends the video, as it is, to the folder shrunk ones go to. */
+function MoveTo({ v }: { v: View }) {
+  const folder = usePress((s) => moveTarget(v.job, s.settings, s.caps));
+  if (!folder) return null;
+  const name = folder.length > 24 ? `${folder.slice(0, 23)}…` : folder;
+  return (
+    <Word className="move" disabled={v.job.moving} onClick={() => void usePress.getState().moveToOutput(v.id)}>
+      {v.job.moving ? `Moving to ${name}…` : `Move to ${name}`}
+    </Word>
   );
 }
 
@@ -210,6 +228,7 @@ function Say({ v, onCompare }: { v: View; onCompare: () => void }) {
         <button
           type="button"
           className="fix"
+          disabled={v.job.moving}
           onClick={() => {
             sound.wake();
             sound.mark(1);
@@ -220,6 +239,7 @@ function Say({ v, onCompare }: { v: View; onCompare: () => void }) {
           {fix.label}
         </button>
       )}
+      {v.phase === "ready" && v.plan.guard === "leave" && <MoveTo v={v} />}
       {v.phase === "ready" && (
         <Word disabled={!ready || !v.canStart} onClick={onCompare}>
           Compare
@@ -379,7 +399,7 @@ function Actions({ v }: { v: View }) {
       rest = [["Remove", () => remove(id)], all];
   }
   const shown = rest.filter((act) => act !== null).slice(0, small ? 1 : 2);
-  const off = v.phase === "ready" && (!ready || !v.canStart);
+  const off = v.job.moving || (v.phase === "ready" && (!ready || !v.canStart));
   return (
     <div id="do">
       <Big
