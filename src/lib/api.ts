@@ -125,7 +125,7 @@ async function tauriApi(): Promise<Api> {
         }),
         getCurrentWindow().onCloseRequested(async (event) => {
           if (!isBusy()) return;
-          const leave = await confirm("A video is still being shrunk. Closing stops it. The original stays as it is.", {
+          const leave = await confirm("A video is still being shrunk or moved. Closing stops it. The original stays as it is.", {
             title: "Close VidSize?",
             kind: "warning",
             okLabel: "Stop and close",

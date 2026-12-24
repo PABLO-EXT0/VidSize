@@ -95,8 +95,7 @@ fn copy_across(
             let _ = std::fs::remove_file(&target);
             return Err(failed(e));
         }
-        sync_folder(folder).map_err(failed)?;
-        if let Err(e) = std::fs::remove_file(from) {
+        if let Err(e) = sync_folder(folder).and_then(|()| std::fs::remove_file(from)) {
             // Both would be left. Keep the one that was there to begin with.
             let _ = std::fs::remove_file(&target);
             return Err(failed(e));

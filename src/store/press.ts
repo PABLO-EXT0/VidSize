@@ -318,7 +318,7 @@ export const usePress = create<State>((set, get) => {
       await a.listen({
         onStatus,
         onProgress,
-        isBusy: () => get().jobs.some(isBusy),
+        isBusy: () => get().jobs.some((j) => isBusy(j) || j.moving),
         onDrag: (state, dropped, x) => {
           set({ dragging: state === "over", dropX: x ?? null });
           if (dropped?.length) void get().addPaths(dropped);
@@ -644,6 +644,7 @@ export const usePress = create<State>((set, get) => {
     installUpdate: async () => {
       const { info } = get().update;
       if (!info) return;
+      if (get().jobs.some((j) => j.moving)) return get().say("A video is still being moved. Update when it is there.", true);
       if (!info.can_install) {
         await (await api()).openPage(info.download_page).catch((e) => get().say(reason(e), true));
         return;
