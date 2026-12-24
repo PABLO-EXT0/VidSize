@@ -5,6 +5,7 @@ import { POSTER_AT } from "../tide/film";
 import { MB, MIN_TRIM_SEC, plan } from "../lib/plan";
 import type {
   AppSettings,
+  FolderFile,
   HardwareCaps,
   HistoryRecord,
   JobOptions,
@@ -209,8 +210,10 @@ export const usePress = create<State>((set, get) => {
     change(e.job_id, (j) => (j.state === "compressing" ? { progress: e.progress_pct, speed: e.speed, eta: e.eta_sec } : {}));
 
   // Videos from the folder that are not to be tried again while they stay as they are:
-  // removed ones, and ones that would not open.
+  // removed ones, and ones that would not open. A preallocated download keeps its size
+  // as it fills, so for those the time it was last written counts too.
   const passedOver = new Set<string>();
+  const stamp = (f: FolderFile) => `${f.modified}:${key(f.path, f.size)}`;
   const key = (path: string, size: number) => `${size}:${path}`;
   const doneWith = async (files: { path: string; size: number }[]) => {
     for (const f of files) passedOver.add(key(f.path, f.size));
@@ -239,12 +242,12 @@ export const usePress = create<State>((set, get) => {
     if (get().settings.watch_folder !== folder) return;
     set({ folderProblem: null });
     const listed = new Set(get().jobs.map((j) => j.media.path));
-    const fresh = scan.ready.filter((f) => !listed.has(f.path) && !passedOver.has(key(f.path, f.size)));
+    const fresh = scan.ready.filter((f) => !listed.has(f.path) && !passedOver.has(key(f.path, f.size)) && !passedOver.has(stamp(f)));
     if (fresh.length) {
       await get().addPaths(fresh.map((f) => f.path), !byHand);
       // What did not open is left alone until it changes.
       const now = new Set(get().jobs.map((j) => j.media.path));
-      for (const f of fresh) if (!now.has(f.path)) passedOver.add(key(f.path, f.size));
+      for (const f of fresh) if (!now.has(f.path)) passedOver.add(stamp(f));
     } else if (byHand) {
       const coming = scan.waiting === 1 ? "1 video is" : `${scan.waiting} videos are`;
       get().say(scan.waiting ? `${coming} still arriving. They are added when complete.` : "Nothing new in the folder yet. New videos are added as they arrive.");

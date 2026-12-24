@@ -91,7 +91,7 @@ beforeEach(async () => {
 });
 
 describe("the watched folder", () => {
-  let inFolder: { path: string; size: number }[];
+  let inFolder: { path: string; size: number; modified?: number }[];
   let done: string[];
   beforeEach(async () => {
     inFolder = [{ path: "/v/a.mp4", size: 1 }];
@@ -114,6 +114,17 @@ describe("the watched folder", () => {
     expect(s().view).toBe("shelf");
     expect(s().selected).toBe(job(0).id);
     expect(sent).toHaveLength(0);
+  });
+  it("tries a video that would not open again once it has been written to", async () => {
+    const probe = vi.spyOn(fake, "probe");
+    inFolder.push({ path: "/v/half.mp4", size: 9, modified: 1 });
+    await s().refreshFolder();
+    await s().refreshFolder();
+    expect(probe).toHaveBeenCalledTimes(1);
+    inFolder[1].modified = 2;
+    await s().refreshFolder();
+    expect(probe).toHaveBeenCalledTimes(2);
+    probe.mockRestore();
   });
   it("does not bring a removed video back", async () => {
     s().remove(job().id);

@@ -46,7 +46,8 @@ impl Watch {
             let old = !sighting.changed && modified.elapsed().is_ok_and(|age| age >= OLD);
             let settled = old || now.duration_since(sighting.since) >= SETTLE;
             if size > 0 && settled && !has_unfinished_neighbour(&path) && !being_written(&path) {
-                scan.ready.push(FolderFile { path: text, size });
+                let stamp = modified.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                scan.ready.push(FolderFile { path: text, size, modified: stamp });
             } else {
                 scan.waiting += 1;
             }

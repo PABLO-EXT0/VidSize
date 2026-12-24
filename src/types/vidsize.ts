@@ -177,6 +177,8 @@ export interface AppSettings {
 export interface FolderFile {
   path: string;
   size: number;
+  /** Milliseconds since 1970. */
+  modified?: number;
 }
 
 export interface FolderScan {

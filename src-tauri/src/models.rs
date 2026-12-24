@@ -141,6 +141,9 @@ pub struct AppSettings {
 pub struct FolderFile {
     pub path: String,
     pub size: u64,
+    /// Milliseconds since 1970. Tells a finished download from the same file half way.
+    #[serde(default)]
+    pub modified: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
