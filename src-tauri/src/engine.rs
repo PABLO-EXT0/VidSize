@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use crate::models::{EnqueueRequest, HardwareCaps, PreviewFrames};
+use crate::models::{EnqueueRequest, Footage, HardwareCaps, PreviewFrames};
 use crate::process;
 use vidsize_core::{JobOptions, MediaInfo};
 
@@ -37,6 +37,18 @@ pub trait Engine: Send + Sync + 'static {
     fn probe<'a>(&'a self, path: &'a str) -> Task<'a, Result<MediaInfo, String>>;
     /// Pictures at the given seconds, as data URLs no taller than `height`.
     fn frames<'a>(&'a self, media: &'a MediaInfo, at: &'a [f64], height: u32) -> Task<'a, Result<Vec<String>, String>>;
+    /// A few moving seconds from `from`, no taller than `height`. One by one
+    /// unless the engine knows a quicker way, so fewer of them.
+    fn footage<'a>(&'a self, media: &'a MediaInfo, from: f64, height: u32) -> Task<'a, Result<Footage, String>> {
+        const FPS: f64 = 10.0;
+        const COUNT: usize = 24;
+        Box::pin(async move {
+            let start = from.min(media.duration_sec - COUNT as f64 / FPS).max(0.0);
+            let at: Vec<f64> =
+                (0..COUNT).map(|i| start + i as f64 / FPS).take_while(|t| *t < media.duration_sec).collect();
+            Ok(Footage { fps: FPS, frames: self.frames(media, &at, height).await? })
+        })
+    }
     fn preview<'a>(&'a self, media: &'a MediaInfo, options: &'a JobOptions, at: f64) -> Task<'a, Result<PreviewFrames, String>>;
     /// `on_progress` takes a fraction from 0 to 1 and the speed, if known.
     fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>>;
@@ -47,7 +59,7 @@ pub trait Engine: Send + Sync + 'static {
             let now = std::fs::metadata(path)
                 .map_err(|_| "The original is no longer there. It may have been moved or deleted.".to_string())?;
             if now.len() != size_bytes {
-                return Err("The original has changed since it was pressed, so it was kept.".into());
+                return Err("The original has changed since it was shrunk, so it was kept.".into());
             }
             std::fs::remove_file(path).map_err(|e| format!("The original could not be deleted: {e}"))?;
             Ok(true)

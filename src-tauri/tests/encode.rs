@@ -226,6 +226,13 @@ async fn frames_and_preview_are_jpegs_of_the_same_moment() {
     assert_eq!(frames.len(), 3);
     assert_eq!(save(&frames[1], "thumb.jpg").2, 90);
 
+    let footage = engine().footage(&info, 99.0, 90).await.unwrap();
+    // Three seconds at twelve a second, give or take one at the end.
+    assert!((35..=37).contains(&footage.frames.len()), "{} frames", footage.frames.len());
+    let (first, last) = (save(&footage.frames[0], "first.jpg"), save(&footage.frames[34], "last.jpg"));
+    assert_eq!((first.2, last.2), (90, 90));
+    assert!(likeness(&first.0, &last.0) < 0.99, "the footage does not move");
+
     let options = JobOptions { downscale_1080: true, ..options(Codec::Hevc) };
     let shots = engine().preview(&info, &options, 1.5).await.unwrap();
     let before = save(&shots.before, "before.jpg");

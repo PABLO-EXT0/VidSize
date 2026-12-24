@@ -81,6 +81,13 @@ pub struct ProbeResult {
     pub error: Option<String>,
 }
 
+/// A short run of stills to play in a loop, as data URLs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Footage {
+    pub fps: f64,
+    pub frames: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PreviewFrames {
     pub before: String,

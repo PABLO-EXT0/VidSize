@@ -1,73 +1,83 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Brim } from "../tide/glass";
+import { sound } from "../tide/sound";
+import { tank, type Tick } from "../tide/tank";
 
 const ICONS = {
   plus: "M12 5v14M5 12h14",
-  x: "M6 6l12 12M18 6L6 18",
-  pause: "M9 6v12M15 6v12",
-  play: "M8 5l11 7-11 7z",
-  folder: "M3 7h6l2 2h10v10H3z",
-  search: "M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0M16 16l5 5",
-  check: "M4 13l5 5L20 7",
-  warn: "M12 4l9 16H3zM12 10v5M12 17.6v.4",
-  sliders: "M4 8h10M18 8h2M4 16h2M10 16h10M18 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 16a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
-  again: "M19 12a7 7 0 1 1-2-5M17 3v4.5h-4.5",
+  back: "M14.5 5.5 8 12l6.5 6.5",
+  folder: "M3.5 6.5h6l2 2.4h9v9.6h-17z",
+  search: "M16.5 10.5a6 6 0 1 1-12 0 6 6 0 0 1 12 0M15 15l5 5",
+  loud: "M4 9.6v4.8h3.4L12 18.6V5.4L7.4 9.6zM15.6 9.2c1.6 1.6 1.6 4 0 5.6M18.3 6.6c3 3 3 7.8 0 10.8",
+  quiet: "M4 9.6v4.8h3.4L12 18.6V5.4L7.4 9.6zM16 9.5l5 5m0-5-5 5",
 };
-export function Icon({ name, size = 20 }: { name: keyof typeof ICONS; size?: number }) {
+export const Icon = ({ name }: { name: keyof typeof ICONS }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d={ICONS[name]} />
+  </svg>
+);
+
+/** Runs with every frame the tank draws. */
+export function useTick(tick: Tick): void {
+  const latest = useRef(tick);
+  useLayoutEffect(() => {
+    latest.current = tick;
+  });
+  useEffect(() => tank.onFrame((...now) => latest.current(...now)), []);
+}
+
+/** The one big button. It holds water, which sinks when you come near. */
+export function Big(props: { onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const brim = useRef<Brim | null>(null);
+  useEffect(() => {
+    const made = new Brim(button.current as HTMLElement, canvas.current as HTMLCanvasElement);
+    brim.current = made;
+    return () => made.dispose();
+  }, []);
+  useTick((...now) => brim.current?.tick(...now));
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill={name === "play" ? "currentColor" : "none"}
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={ICONS[name]} />
-    </svg>
+    <button ref={button} type="button" className="big" disabled={props.disabled} onClick={props.onClick}>
+      <canvas ref={canvas} aria-hidden="true" />
+      <span>{props.children}</span>
+    </button>
   );
 }
 
-export function Choice<T extends string | number>(props: {
-  label: string;
-  options: readonly (readonly [T, string])[];
-  value: T;
+/** A word that can be pressed: the line under it turns to water when you come near. */
+export function Word(props: {
+  onClick: () => void;
   disabled?: boolean;
-  onChange: (value: T) => void;
+  label?: string;
+  className?: string;
+  children: ReactNode;
 }) {
-  return (
-    <div className="seg" role="group" aria-label={props.label}>
-      {props.options.map(([value, name]) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={value === props.value}
-          disabled={props.disabled}
-          onClick={() => props.onChange(value)}
-        >
-          {name}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export function Toggle(props: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
     <button
       type="button"
-      className="toggle"
-      role="switch"
-      aria-checked={props.on}
+      className={props.className ? `word ${props.className}` : "word"}
       aria-label={props.label}
       disabled={props.disabled}
-      onClick={() => props.onChange(!props.on)}
+      onClick={() => {
+        sound.wake();
+        props.onClick();
+      }}
     >
-      <i />
+      {props.children}
     </button>
   );
+}
+
+/** Follows whether an element can be seen. */
+export function useSeen(ref: React.RefObject<HTMLElement | null>): boolean {
+  const [seen, set] = useState(false);
+  useEffect(() => {
+    const watcher = new IntersectionObserver(([entry]) => set(entry.isIntersecting));
+    if (ref.current) watcher.observe(ref.current);
+    return () => watcher.disconnect();
+  }, [ref]);
+  return seen;
 }
 
 /** Follows a CSS media query. */
@@ -82,20 +92,21 @@ export function useMedia(query: string): boolean {
   }, [query]);
   return matches;
 }
-export const PHONE = "(max-width: 760px)";
+export const PHONE = "(max-width: 559px)";
 
 /** The browser's own dialog: it keeps the keyboard inside and closes on Escape. */
-export function Dialog(props: { label: string; className: string; onClose: () => void; children: ReactNode }) {
+export function Dialog(props: { label: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
+    sound.click();
     return () => dialog?.close();
   }, []);
   return (
     <dialog
       ref={ref}
-      className={props.className}
+      className="ask"
       aria-label={props.label}
       onCancel={(e) => {
         e.preventDefault();

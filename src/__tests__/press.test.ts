@@ -115,7 +115,7 @@ describe("adding", () => {
   });
 });
 
-describe("the plate", () => {
+describe("the water", () => {
   beforeEach(() => s().addPaths(["/v/a.mp4"]));
   it("snaps to a named size", () => {
     s().dragTo(job().id, plan().small_bytes / plan().source_bytes + 0.01);
@@ -126,9 +126,12 @@ describe("the plate", () => {
     expect(job().options.profile).toBe("custom");
     expect(plan().output_bytes / plan().source_bytes).toBeCloseTo(0.7, 1);
   });
-  it("is held by the stops until pushed well past", () => {
+  it("is held by the rope until pushed well past", () => {
     const limit = plan().floor_bytes / plan().source_bytes;
     s().dragTo(job().id, limit * 0.8);
+    expect(plan().guard).toBe("safe");
+    // A nudge short of the limit is held at the limit, and what it is held at is safe.
+    s().dragTo(job().id, limit * 0.99);
     expect(plan().guard).toBe("safe");
     s().dragTo(job().id, limit * 0.4);
     expect(plan().guard).toBe("tight");
@@ -222,6 +225,13 @@ describe("pause all and start all", () => {
     expect(fake.resumeAll).toHaveBeenCalled();
     // Start all also presses what had not been started.
     expect(sent.map((j) => j.id)).toEqual([job(0).id, job(1).id]);
+  });
+  it("can carry on without starting anything new", async () => {
+    await s().press([job(0).id]);
+    await s().pauseAll();
+    await s().carryOn();
+    expect(s().held).toBe(false);
+    expect(sent.map((j) => j.id)).toEqual([job(0).id]);
   });
   it("forgets the pause once nothing is left", async () => {
     await s().press([job(0).id]);

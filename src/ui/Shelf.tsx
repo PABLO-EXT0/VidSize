@@ -1,118 +1,177 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../lib/api";
 import { bytes, day, ends } from "../lib/format";
-import { POSTER_AT, usePress } from "../store/press";
+import { MB } from "../lib/plan";
+import { usePress } from "../store/press";
+import { filmOfRecord } from "../tide/film";
+import { Glass } from "../tide/glass";
+import { sound } from "../tide/sound";
+import { clamp, Spring } from "../tide/spring";
 import type { HistoryRecord } from "../types/vidsize";
-import { Icon } from "./parts";
-import { CODECS, PROFILES } from "./words";
+import { Dialog, Icon, PHONE, useMedia, useSeen, useTick, Word } from "./parts";
+import { CODECS } from "./words";
 
+/** Every finished video is a glass, with a line where its water used to stand. */
 export function Shelf() {
   const { history, stats, clearHistory } = usePress();
   const [search, setSearch] = useState("");
+  const [clearing, setClearing] = useState(false);
   if (!history.length) {
     return (
-      <main className="page">
-        <div>
-          <h1>Nothing pressed yet</h1>
-          <p className="lead">Finished videos stand here, each inside an outline of its old size.</p>
-        </div>
-      </main>
+      <div className="head up">
+        <h1>The Shelf</h1>
+        <p>Finished videos stand here, each with a line where the water used to be.</p>
+      </div>
     );
   }
-  const biggest = Math.max(1, ...history.map((h) => h.original_size_bytes));
-  const found = history.filter((h) => h.file_name.toLowerCase().includes(search.trim().toLowerCase()));
+  const want = search.trim().toLowerCase();
+  const found = history.filter((h) => h.file_name.toLowerCase().includes(want));
+  const { jobs_completed: count, avg_reduction_pct: average } = stats;
   return (
-    <main className="page">
-      <div>
-        <h1>{bytes(stats.total_saved_bytes)} back</h1>
-        <p className="lead">
-          {stats.jobs_completed} {stats.jobs_completed === 1 ? "video" : "videos"},{" "}
-          {Math.round(stats.avg_reduction_pct)}% smaller on average. The dashed outline is how big each one used to be.
+    <>
+      <div className="head up">
+        <Total bytesBack={stats.total_saved_bytes} />
+        <p>
+          {count} {count === 1 ? "video" : "videos"}, {Math.round(average)}% smaller on average. Together they were{" "}
+          {bytes(stats.total_original_bytes)}, now they are {bytes(stats.total_compressed_bytes)}.
         </p>
-        <div className="shelfbar">
-          <label className="find">
-            <Icon name="search" />
-            <span className="sr">Search finished videos</span>
-            <input
-              type="search"
-              placeholder="Search finished videos"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-          <button type="button" className="quiet" onClick={() => void clearHistory()}>
-            Clear history
-          </button>
-        </div>
-        <div className="shelf">
-          {found.length ? (
-            found.map((h) => <Book key={h.id} record={h} scale={h.original_size_bytes / biggest} />)
-          ) : (
-            <p className="none">No finished video has that name.</p>
-          )}
-        </div>
       </div>
-    </main>
+      <div className="tools up">
+        <label className="find">
+          <Icon name="search" />
+          <span className="sr">Find a finished video</span>
+          <input
+            type="search"
+            placeholder="Find a video"
+            autoComplete="off"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <Word onClick={() => setClearing(true)}>Clear history</Word>
+      </div>
+      <div id="cups">
+        {found.map((h, i) => (
+          <Stood key={h.id} record={h} order={i} />
+        ))}
+        {!found.length && <p className="none">No finished video has that name.</p>}
+      </div>
+      {clearing && (
+        <Dialog label="Clear the history" onClose={() => setClearing(false)}>
+          <h2>Clear the history?</h2>
+          <p>The Shelf is emptied. The videos themselves are untouched.</p>
+          <div className="acts">
+            <button
+              type="button"
+              className="fix"
+              onClick={() => {
+                setClearing(false);
+                sound.pour();
+                void clearHistory();
+              }}
+            >
+              Clear history
+            </button>
+            <Word onClick={() => setClearing(false)}>Keep it</Word>
+          </div>
+        </Dialog>
+      )}
+    </>
   );
 }
 
-function Book({ record: h, scale }: { record: HistoryRecord; scale: number }) {
-  const { showFile } = usePress.getState();
-  const ref = useRef<HTMLDivElement>(null);
-  const picture = usePicture(h, ref);
-  const share = Math.min(1, h.compressed_size_bytes / Math.max(1, h.original_size_bytes));
+/** Counts up when you arrive. */
+function Total({ bytesBack }: { bytesBack: number }) {
+  const text = useRef<HTMLSpanElement>(null);
+  const count = useRef(new Spring(0, 34, 11));
+  useTick((dt, _, still) => {
+    const c = count.current;
+    c.to = Math.max(0, bytesBack) / MB;
+    if (still) c.jump(c.to);
+    else c.step(dt);
+    if (text.current) text.current.textContent = `${bytes(Math.max(0, c.x) * MB)} back`;
+  });
   return (
-    <div
-      ref={ref}
-      className={scale < 0.25 ? "book low" : "book"}
-      style={{ "--f": Math.max(0.05, scale), "--t": share }}
-    >
-      <div className="ghost">
-        <b>-{Math.round(h.reduction_pct)}%</b>
-        {picture ? <img alt="" src={picture} /> : <span className="blank" />}
-      </div>
-      <div className="cap">
-        <b title={h.file_name}>
-          {ends(h.file_name).map((part, i) => (
-            <span key={i}>{part}</span>
-          ))}
-        </b>
-        {bytes(h.original_size_bytes)} → {bytes(h.compressed_size_bytes)}
-        <br />
-        {PROFILES[h.profile].name}, {CODECS[h.codec].name}
-        <br />
-        {day(h.completed_at)}
-        <br />
-        <button type="button" onClick={() => void showFile(h.output_path)}>
-          Show file
-        </button>
-      </div>
-    </div>
+    <h1 aria-label={`${bytes(bytesBack)} back`}>
+      <span ref={text} aria-hidden="true" />
+    </h1>
   );
 }
 
-const pictures = new Map<string, Promise<string | null>>();
-/** Read from the finished file, once it scrolls into view. The file may be long gone. */
-function usePicture(h: HistoryRecord, ref: React.RefObject<HTMLDivElement | null>): string | null {
-  const [picture, setPicture] = useState<string | null>(null);
+const SMALL = [104, 122] as const;
+const USUAL = [132, 154] as const;
+
+function Stood({ record: h, order }: { record: HistoryRecord; order: number }) {
+  const card = useRef<HTMLElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const glass = useRef<Glass | null>(null);
+  const at = useRef(Math.random() * 4);
+  const top = useRef<number | null>(null);
+  const seen = useSeen(card);
+  const [wide, tall] = useMedia(PHONE) ? SMALL : USUAL;
+  const share = clamp(h.compressed_size_bytes / Math.max(1, h.original_size_bytes), 0, 1);
+
   useEffect(() => {
-    if (!ref.current) return;
-    const watcher = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      watcher.disconnect();
-      let loading = pictures.get(h.id);
-      if (!loading) {
-        loading = (async () => {
-          const a = await api();
-          const [{ media }] = await a.probe([h.output_path]);
-          return media && (await a.frames(media, [media.duration_sec * POSTER_AT], 240))[0];
-        })().catch(() => null);
-        pictures.set(h.id, loading);
-      }
-      void loading.then(setPicture);
-    });
-    watcher.observe(ref.current);
-    return () => watcher.disconnect();
-  }, [h.id, h.output_path, ref]);
-  return picture;
+    if (glass.current) glass.current.resize(wide, tall);
+    else glass.current = new Glass(canvas.current as HTMLCanvasElement, wide, tall, 1);
+  }, [wide, tall]);
+  useEffect(() => {
+    if (seen) filmOfRecord(h).wake();
+  }, [seen, h]);
+  useTick((dt, seconds, still) => {
+    const g = glass.current;
+    if (!g || !card.current) return;
+    if (!seen) {
+      top.current = null;
+      return;
+    }
+    // Scrolling makes them all slosh.
+    const y = card.current.getBoundingClientRect().top;
+    if (top.current !== null && y !== top.current)
+      g.poke(clamp((top.current - y) * 0.03, -1.6, 1.6) * (order % 2 ? 1 : -1));
+    top.current = y;
+    g.level.to = share;
+    g.step(dt, seconds, { still });
+    if (!still) at.current += dt;
+    const film = filmOfRecord(h);
+    g.draw({ film: film.blank ? null : film, at: at.current, old: true });
+  });
+  const [start, end] = ends(h.file_name);
+  return (
+    <article
+      ref={card}
+      className="stood up"
+      style={{ "--i": Math.min(order, 9) + 2 }}
+      onPointerMove={(e) => glass.current?.poke(e.movementX * 0.05)}
+    >
+      <canvas
+        ref={canvas}
+        aria-hidden="true"
+        onPointerDown={() => {
+          sound.wake();
+          sound.tap(1 - share);
+          glass.current?.poke(Math.random() < 0.5 ? 5 : -5);
+        }}
+      />
+      <h2 title={h.file_name}>
+        <span>{start}</span>
+        <span>{end}</span>
+      </h2>
+      <p>
+        {bytes(h.original_size_bytes)} to <b>{bytes(h.compressed_size_bytes)}</b>
+      </p>
+      <p>
+        {Math.round(h.reduction_pct)}% smaller, {CODECS[h.codec].name}
+      </p>
+      <p>{day(h.completed_at)}</p>
+      <Word
+        label={`Show file, ${h.file_name}`}
+        onClick={() => {
+          sound.click();
+          void usePress.getState().showFile(h.output_path);
+        }}
+      >
+        Show file
+      </Word>
+    </article>
+  );
 }

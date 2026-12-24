@@ -135,7 +135,7 @@ impl Runner {
     pub fn pause(&self, id: &str, paused: bool) -> Result<(), String> {
         // Held until the status is sent, so it can never arrive after the job's last one.
         let q = self.queue();
-        let control = q.running.get(id).ok_or("This video is not being pressed right now")?;
+        let control = q.running.get(id).ok_or("This video is not being shrunk right now")?;
         control.set_paused(paused).map_err(|e| format!("It could not be paused: {e}"))?;
         let status = if paused { JobStatus::Paused } else { JobStatus::Compressing };
         self.0.events.status(JobStatusEvent::new(id, status));

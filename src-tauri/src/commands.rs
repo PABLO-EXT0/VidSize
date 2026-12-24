@@ -8,7 +8,8 @@ use tokio::sync::Semaphore;
 use vidsize_core::{JobOptions, MediaInfo};
 
 use crate::models::{
-    AppSettings, EnqueueRequest, HardwareCaps, HistoryRecord, LifetimeStats, PreviewFrames, ProbeResult, UpdateInfo,
+    AppSettings, EnqueueRequest, Footage, HardwareCaps, HistoryRecord, LifetimeStats, PreviewFrames, ProbeResult,
+    UpdateInfo,
 };
 use crate::updater;
 use crate::AppState;
@@ -86,6 +87,18 @@ pub async fn get_frames(
 ) -> Result<Vec<String>, String> {
     let _slot = state.pictures.acquire().await;
     state.engine.frames(&media, &at, height.clamp(60, 1080)).await
+}
+
+/// A few moving seconds of a video, for the water to be made of.
+#[tauri::command]
+pub async fn get_footage(
+    state: State<'_, AppState>,
+    media: MediaInfo,
+    from: f64,
+    height: u32,
+) -> Result<Footage, String> {
+    let _slot = state.pictures.acquire().await;
+    state.engine.footage(&media, from, height.clamp(60, 1080)).await
 }
 
 #[tauri::command]
@@ -196,11 +209,11 @@ pub async fn check_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     updater::compare(&updater::fetch_manifest().await?, &current, &updater::platform_key(), can_install_updates())
 }
 
-/// Installs the newest version and restarts into it. Refuses while videos are being pressed.
+/// Installs the newest version and restarts into it. Refuses while videos are being shrunk.
 #[tauri::command]
 pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     if state.runner.is_busy() {
-        return Err("Videos are still being pressed. Update when they are done.".into());
+        return Err("Videos are still being shrunk. Update when they are done.".into());
     }
     #[cfg(desktop)]
     {

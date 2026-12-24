@@ -25,14 +25,15 @@ const NOTES: Record<Note, string | null> = {
   extra_audio_dropped: "Only the first sound track is kept.",
   subtitles_dropped: "Subtitles are left out.",
 };
-const PHONE_PROCESSOR = "This phone's video chip cannot make this codec, so the processor does it. It takes much longer.";
+const PHONE_PROCESSOR =
+  "This phone's video chip cannot make this codec, so the processor does it. It takes much longer.";
 export const notes = (p: Plan, phone = false): string[] =>
   p.notes.flatMap((n) => (phone && n === "processor_only" ? PHONE_PROCESSOR : (NOTES[n] ?? [])));
 
 export function verdict(media: MediaInfo, p: Plan): { title: string; why: string } {
   switch (p.guard) {
     case "safe":
-      return { title: "Safe to press", why: `The picture keeps enough detail at ${rate(p.video_bps)}.` };
+      return { title: "Looks right at this size", why: `The picture keeps enough detail at ${rate(p.video_bps)}.` };
     case "leave":
       return {
         title: "Leave this one alone",
@@ -41,7 +42,7 @@ export function verdict(media: MediaInfo, p: Plan): { title: string; why: string
     case "downscale":
       return {
         title: `Too small to stay ${resolution(media.width, media.height)}`,
-        why: "Skies and shadows would turn blocky. At 1080p the same clip has more detail to spare.",
+        why: "Skies and shadows would turn blocky. At 1080p the same clip has detail to spare.",
       };
     case "tight":
       return {
@@ -58,7 +59,12 @@ const FAMILIES: [suffix: string, name: string][] = [
   ["_vaapi", "VAAPI"],
   ["_mediacodec", "Phone chip"],
 ];
-const SOFTWARE: Record<string, string> = { libx265: "Processor H.265", libx264: "Processor H.264", libsvtav1: "Processor AV1", "libaom-av1": "Processor AV1" };
+const SOFTWARE: Record<string, string> = {
+  libx265: "Processor H.265",
+  libx264: "Processor H.264",
+  libsvtav1: "Processor AV1",
+  "libaom-av1": "Processor AV1",
+};
 
 /** Everything that passed its test here, graphics cards first. */
 export function machine(caps: HardwareCaps): { title: string; about: string; list: string[] } {
@@ -72,7 +78,7 @@ export function machine(caps: HardwareCaps): { title: string; about: string; lis
   if (!caps.encoders.length) {
     return {
       title: "The video engine is missing",
-      about: "VidSize cannot press anything without it. Installing the app again brings it back.",
+      about: "VidSize cannot shrink anything without it. Installing the app again brings it back.",
       list: [],
     };
   }
@@ -86,7 +92,7 @@ export function machine(caps: HardwareCaps): { title: string; about: string; lis
       ? phone
         ? "Each one was tested on this phone when VidSize opened."
         : "Each one was tested when VidSize opened. If the card fails on a video, the processor takes over."
-      : "No graphics card here passed the test for pressing video. The result is just as good, only slower.",
+      : "No graphics card here passed the test for making video. The result is just as good, only slower.",
     list: [...hardware, ...software],
   };
 }

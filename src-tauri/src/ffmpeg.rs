@@ -14,7 +14,7 @@ use vidsize_core::{
 };
 
 use crate::engine::{Control, Engine, Finished, OnProgress, Stop, Task};
-use crate::models::{EnqueueRequest, HardwareCaps, PreviewFrames};
+use crate::models::{EnqueueRequest, Footage, HardwareCaps, PreviewFrames};
 use crate::process::command;
 
 const MISSING: &str = "VidSize's video tools are missing. Installing VidSize again puts them back.";
@@ -433,7 +433,30 @@ impl FfmpegEngine {
         if !out.status.success() || out.stdout.is_empty() {
             return Err("That part of the video could not be read".into());
         }
-        Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(&out.stdout)))
+        Ok(data_url(&out.stdout))
+    }
+
+    /// Read in one go, which takes about as long as one still from a long clip.
+    async fn moving(&self, media: &MediaInfo, from: f64, height: u32) -> Result<Footage, String> {
+        const FPS: f64 = 12.0;
+        const COUNT: f64 = 48.0;
+        let length = COUNT / FPS;
+        let start = from.min(media.duration_sec - length).max(0.0);
+        // Made small before the colours are converted, which is the slow part.
+        let tone = if media.is_hdr && self.caps().await.encoding.can_tonemap { format!("{TONEMAP},") } else { String::new() };
+        let filter = format!("fps={FPS},scale=-2:'min({height},ih)',{tone}format=yuvj420p");
+        let out = command(self.ffmpeg()?)
+            .args(["-v", "error", "-nostdin", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", &media.path])
+            .args(["-map", &format!("0:{}", media.video_stream), "-frames:v", &COUNT.to_string(), "-vf", &filter])
+            .args(["-q:v", "5", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"])
+            .output()
+            .await
+            .map_err(|e| e.to_string())?;
+        let frames: Vec<_> = split_jpegs(&out.stdout).map(data_url).collect();
+        if frames.is_empty() {
+            return Err("That part of the video could not be read".into());
+        }
+        Ok(Footage { fps: FPS, frames })
     }
 
     async fn make_preview(&self, media: &MediaInfo, options: &JobOptions, at: f64) -> Result<PreviewFrames, String> {
@@ -528,6 +551,10 @@ impl Engine for FfmpegEngine {
         })
     }
 
+    fn footage<'a>(&'a self, media: &'a MediaInfo, from: f64, height: u32) -> Task<'a, Result<Footage, String>> {
+        Box::pin(self.moving(media, from, height))
+    }
+
     fn preview<'a>(&'a self, media: &'a MediaInfo, options: &'a JobOptions, at: f64) -> Task<'a, Result<PreviewFrames, String>> {
         Box::pin(self.make_preview(media, options, at))
     }
@@ -535,6 +562,22 @@ impl Engine for FfmpegEngine {
     fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>> {
         Box::pin(self.encode_job(job, control, on_progress))
     }
+}
+
+fn data_url(jpeg: &[u8]) -> String {
+    format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg))
+}
+
+/// The pictures in a stream of JPEGs. Inside a picture an FF is always followed
+/// by something else, so FF D9 only ever means the end of one.
+fn split_jpegs(stream: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = stream;
+    std::iter::from_fn(move || {
+        let end = rest.windows(2).position(|w| w == [0xFF, 0xD9])? + 2;
+        let (picture, after) = rest.split_at(end);
+        rest = after;
+        Some(picture)
+    })
 }
 
 fn strings(list: &[&str]) -> Vec<String> {
@@ -606,6 +649,6 @@ fn explain(errors: &str) -> String {
         "VidSize is not allowed to open this file.".into()
     } else {
         let last = errors.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no reason given");
-        format!("FFmpeg could not press this one: {last}")
+        format!("FFmpeg could not shrink this one: {last}")
     }
 }

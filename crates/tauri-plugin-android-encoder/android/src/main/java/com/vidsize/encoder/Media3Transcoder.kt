@@ -458,7 +458,7 @@ class Media3Transcoder(private val context: Context) {
                 error.errorCode == ExportException.ERROR_CODE_ENCODING_FAILED ||
                 error.errorCode == ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED ->
                 "This phone's encoder could not make this one. Try another codec or 1080p."
-            else -> "This phone could not press this one: ${error.errorCodeName}"
+            else -> "This phone could not shrink this one: ${error.errorCodeName}"
         }
     }
 

@@ -124,6 +124,12 @@ export interface ProbeResult {
   error: string | null;
 }
 
+/** A short run of stills to play in a loop, as data URLs. */
+export interface Footage {
+  fps: number;
+  frames: string[];
+}
+
 export interface PreviewFrames {
   before: string;
   after: string;
