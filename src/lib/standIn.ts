@@ -54,7 +54,7 @@ function paint(media: MediaInfo, at: number, height: number, quality = 0.9): str
     g.fillStyle = `hsl(${hue + 200} 35% ${40 - i * 9}%)`;
     g.beginPath();
     g.moveTo(0, height);
-    for (let x = 0; x <= c.width; x += 4) g.lineTo(x, height * (0.6 + i * 0.09 + 0.05 * Math.sin((x / height) * (3 + i) + i * 2)));
+    for (let x = 0; x <= c.width; x += 4) g.lineTo(x, height * (0.6 + i * 0.09 + 0.05 * Math.sin((x / height) * (3 + i) + i * 2 + at * (1 + i * 0.4))));
     g.lineTo(c.width, height);
     g.fill();
   }
@@ -101,10 +101,15 @@ export function standIn(): Api {
     version: async () => "0.0.0",
     probe: async (paths) =>
       paths.map((path) => {
-        const media = CLIPS.find((c) => c.path === path) ?? null;
+        const from = history.find((h) => h.output_path === path)?.input_path ?? path;
+        const media = CLIPS.find((c) => c.path === from) ?? null;
         return { path, media, error: media ? null : "This is not a video VidSize can read." };
       }),
     frames: async (media, at, height) => at.map((t) => paint(media, t, height)),
+    footage: async (media, from, height) => ({
+      fps: 12,
+      frames: Array.from({ length: 48 }, (_, i) => paint(media, from + i / 12, height, 0.8)),
+    }),
     preview: async (media, _, at) => {
       await wait(600);
       return { before: paint(media, at, 720), after: paint(media, at, 720, 0.1) };

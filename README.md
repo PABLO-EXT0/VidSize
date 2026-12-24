@@ -1,6 +1,6 @@
 # VidSize
 
-Smart cross-platform video compressor for **Linux**, **Windows**, and **Android** with a **Smoked Obsidian Gold** smart-glass UI (**Direction A: Obsidian Prism Studio**), Smart Quality Guard, and an **Ed25519-signed** CI updater feed.
+Smart cross-platform video compressor for **Linux**, **Windows**, and **Android** with a living **Tide** UI (the video is the water, the window is the tank, and you pull the waterline to the size you want), Smart Quality Guard, and an **Ed25519-signed** CI updater feed.
 
 ## Features
 

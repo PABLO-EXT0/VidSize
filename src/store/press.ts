@@ -1,6 +1,7 @@
 // Everything on screen, and what each button does to it.
 import { create } from "zustand";
 import { api, reason } from "../lib/api";
+import { POSTER_AT } from "../tide/film";
 import { MB, MIN_TRIM_SEC, plan } from "../lib/plan";
 import type {
   AppSettings,
@@ -30,9 +31,6 @@ export interface Job {
   /** Set once the job succeeds. */
   output: { path: string; size: number; encoder: string; note: string | null; deletedOriginal: boolean } | null;
   error: string | null;
-  /** One large picture for the press, and small ones along the clip. Data URLs. */
-  poster: string | null;
-  strip: string[];
 }
 
 export interface Toast {
@@ -46,8 +44,8 @@ export type Update =
   | { state: "found"; info: UpdateInfo; error: null }
   | { state: "failed"; info: UpdateInfo | null; error: string };
 
-export const POSTER_AT = 0.3;
-export const STRIP = 7;
+/** Between this share of the safe limit and the limit itself, a drag stays at the limit. */
+export const HOLD = 0.6;
 const NO_STATS: LifetimeStats = {
   total_saved_bytes: 0,
   total_original_bytes: 0,
@@ -69,6 +67,8 @@ interface State {
   /** Files are being read. */
   adding: number;
   dragging: boolean;
+  /** Where files were last seen over the window. */
+  dropX: number | null;
   history: HistoryRecord[];
   stats: LifetimeStats;
   update: Update;
@@ -84,7 +84,7 @@ interface State {
   setOptions(id: string, patch: Partial<JobOptions>): void;
   /** One drag for everything: close to a preset snaps to it, anything else is an exact size. */
   setSize(id: string, bytes: number, snap?: number): void;
-  /** The plate was dragged to this share of the original. */
+  /** The water was pulled to this share of the original. */
   dragTo(id: string, share: number): void;
   setTrim(id: string, start: number, end: number): void;
   /** Applies the fix the warning offers. */
@@ -93,12 +93,14 @@ interface State {
   pressAll(): Promise<void>;
   togglePause(id: string): Promise<void>;
   pauseAll(): Promise<void>;
+  /** Carries on with what is paused, and only that. */
+  carryOn(): Promise<void>;
   /** Carries on with what is paused and presses what has not been started. */
   startAll(): Promise<void>;
   stop(id: string): Promise<void>;
   /** Keeps only the new copy. Only ever called once the person has confirmed. */
   deleteOriginal(id: string): Promise<void>;
-  /** Back to the press with the same options. */
+  /** Back in the tank with the same options. */
   reset(id: string): void;
   remove(id: string): void;
   clearDone(): void;
@@ -191,19 +193,6 @@ export const usePress = create<State>((set, get) => {
   const onProgress = (e: JobProgressEvent) =>
     change(e.job_id, (j) => (j.state === "compressing" ? { progress: e.progress_pct, speed: e.speed, eta: e.eta_sec } : {}));
 
-  const loadPictures = async (job: Job) => {
-    const a = await api();
-    const length = job.media.duration_sec;
-    try {
-      const [poster] = await a.frames(job.media, [length * POSTER_AT], 720);
-      change(job.id, { poster });
-      const strip = await a.frames(job.media, Array.from({ length: STRIP }, (_, i) => (length * (i + 0.5)) / STRIP), 120);
-      change(job.id, { strip });
-    } catch {
-      // The clip still works without its pictures.
-    }
-  };
-
   return {
     ready: false,
     view: "press",
@@ -229,6 +218,7 @@ export const usePress = create<State>((set, get) => {
     selected: null,
     adding: 0,
     dragging: false,
+    dropX: null,
     history: [],
     stats: NO_STATS,
     update: { state: "idle", info: null, error: null },
@@ -240,14 +230,15 @@ export const usePress = create<State>((set, get) => {
         onStatus,
         onProgress,
         isBusy: () => get().jobs.some(isBusy),
-        onDrag: (state, dropped) => {
-          set({ dragging: state === "over" });
+        onDrag: (state, dropped, x) => {
+          set({ dragging: state === "over", dropX: x ?? null });
           if (dropped?.length) void get().addPaths(dropped);
         },
       });
-      const [settings, version] = await Promise.all([a.settings(), a.version()]);
+      const [settings, version] = await Promise.all([a.settings(), a.version(), refreshHistory().catch(() => {})]);
       set({ settings, version });
-      await Promise.all([refreshHistory().catch(() => {}), a.caps().then((caps) => set({ caps }))]);
+      // Tests every encoder, so it can take seconds. Videos can be added meanwhile.
+      set({ caps: await a.caps() });
       set({ ready: true });
       void get().checkUpdates(true);
     },
@@ -290,8 +281,6 @@ export const usePress = create<State>((set, get) => {
             eta: null,
             output: null,
             error: null,
-            poster: null,
-            strip: [],
           }))
           .map((job) => {
             // Where the usual size would break up, start at the smallest that looks right.
@@ -310,10 +299,6 @@ export const usePress = create<State>((set, get) => {
         } else if (bad.length) get().say(`${bad.length} files could not be opened as videos`, true);
         else if (!results.length) get().say("There are no videos in there", true);
         else if (!fresh.length) get().say(good.length === 1 ? "That video is already here" : "Those videos are already here");
-        // One at a time, in the order they are shown.
-        void (async () => {
-          for (const job of fresh) if (find(job.id)) await loadPictures(job);
-        })();
       } catch (e) {
         get().say(reason(e), true);
       } finally {
@@ -361,10 +346,11 @@ export const usePress = create<State>((set, get) => {
       const p = planOf(job, get().caps);
       const at = Math.min(0.98, Math.max(0.012, share));
       const limit = p.floor_bytes / p.source_bytes;
-      // The red stops hold until you push well past them.
-      if (p.guard !== "leave" && at < limit * 1.02 && at > limit * 0.5) {
-        const mb = safeMb(p.floor_bytes * 1.002);
-        if (job.options.custom_target_mb !== mb) get().setOptions(id, { profile: "custom", custom_target_mb: mb });
+      // The rope holds until you push well past it. A little above the limit, because
+      // an exact size leaves some room for the encoder to miss.
+      if (p.guard !== "leave" && at < limit * 1.02 && at > limit * HOLD) {
+        const mb = safeMb(p.floor_bytes * 1.02);
+        if (job.options.profile !== "custom" || job.options.custom_target_mb !== mb) get().setOptions(id, { profile: "custom", custom_target_mb: mb });
       } else get().setSize(id, at * p.source_bytes);
     },
 
@@ -417,7 +403,7 @@ export const usePress = create<State>((set, get) => {
         get().say(reason(e), true);
         return;
       }
-      if (get().held) get().say("Added, but everything is paused. Press Start all to carry on.");
+      if (get().held) get().say("Added, but everything is paused. Press Carry on when you are ready.");
     },
     pressAll: () => get().press(get().jobs.filter((j) => isReady(j, get().caps)).map((j) => j.id)),
 
@@ -438,13 +424,16 @@ export const usePress = create<State>((set, get) => {
         get().say(reason(e), true);
       }
     },
-    startAll: async () => {
+    carryOn: async () => {
       set({ held: false });
       try {
         await (await api()).resumeAll();
       } catch (e) {
         get().say(reason(e), true);
       }
+    },
+    startAll: async () => {
+      await get().carryOn();
       await get().pressAll();
     },
     stop: async (id) => {

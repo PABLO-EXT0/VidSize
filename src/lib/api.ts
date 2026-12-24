@@ -3,6 +3,7 @@
 import type {
   AppSettings,
   EnqueueRequest,
+  Footage,
   HardwareCaps,
   HistoryRecord,
   JobOptions,
@@ -18,8 +19,8 @@ import type {
 export interface Handlers {
   onStatus: (event: JobStatusEvent) => void;
   onProgress: (event: JobProgressEvent) => void;
-  /** Files dragged over the window, let go, or dragged away. */
-  onDrag: (state: "over" | "gone", dropped?: string[]) => void;
+  /** Files dragged over the window at x, let go, or dragged away. */
+  onDrag: (state: "over" | "gone", dropped?: string[], x?: number) => void;
   /** Asked before the window closes. */
   isBusy: () => boolean;
 }
@@ -29,6 +30,8 @@ export interface Api {
   version(): Promise<string>;
   probe(paths: string[]): Promise<ProbeResult[]>;
   frames(media: MediaInfo, at: number[], height: number): Promise<string[]>;
+  /** A few moving seconds, starting there. */
+  footage(media: MediaInfo, from: number, height: number): Promise<Footage>;
   preview(media: MediaInfo, options: JobOptions, at: number): Promise<PreviewFrames>;
   enqueue(jobs: EnqueueRequest[]): Promise<void>;
   pause(id: string): Promise<void>;
@@ -72,6 +75,7 @@ async function tauriApi(): Promise<Api> {
     version: getVersion,
     probe: (paths) => invoke("probe_files", { paths }),
     frames: (media, at, height) => invoke("get_frames", { media, at, height }),
+    footage: (media, from, height) => invoke("get_footage", { media, from, height }),
     preview: (media, options, at) => invoke("get_preview", { media, options, at }),
     enqueue: (jobs) => invoke("enqueue_jobs", { jobs }),
     pause: (jobId) => invoke("pause_job", { jobId }),
@@ -102,12 +106,16 @@ async function tauriApi(): Promise<Api> {
         listen<JobStatusEvent>("job-status", (e) => onStatus(e.payload)),
         listen<JobProgressEvent>("job-progress", (e) => onProgress(e.payload)),
         getCurrentWebview().onDragDropEvent(({ payload }) => {
-          if (payload.type === "enter" || payload.type === "over") onDrag("over");
-          else onDrag("gone", payload.type === "drop" ? payload.paths : undefined);
+          if (payload.type === "leave") onDrag("gone");
+          else {
+            const x = payload.position.x / window.devicePixelRatio;
+            if (payload.type === "drop") onDrag("gone", payload.paths, x);
+            else onDrag("over", undefined, x);
+          }
         }),
         getCurrentWindow().onCloseRequested(async (event) => {
           if (!isBusy()) return;
-          const leave = await confirm("A video is still being pressed. Closing stops it. The original stays as it is.", {
+          const leave = await confirm("A video is still being shrunk. Closing stops it. The original stays as it is.", {
             title: "Close VidSize?",
             kind: "warning",
             okLabel: "Stop and close",

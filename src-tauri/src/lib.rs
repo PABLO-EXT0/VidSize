@@ -28,7 +28,7 @@ pub struct AppState {
     pub history: HistoryDb,
     pub runner: Runner,
     /// Pictures for the interface are made two at a time, so a long queue of
-    /// thumbnails does not slow down the press.
+    /// thumbnails does not slow down the encoding.
     pub pictures: Semaphore,
 }
 
@@ -62,9 +62,9 @@ fn done_message(finished: usize, failed: usize, saved_bytes: i64) -> String {
     let mb = saved_bytes.max(0) as f64 / 1024.0 / 1024.0;
     let saved = if mb >= 1024.0 { format!("{:.2} GB", mb / 1024.0) } else { format!("{mb:.0} MB") };
     match (finished, failed) {
-        (0, f) => format!("{} could not be pressed", videos(f)),
+        (0, f) => format!("{} could not be shrunk", videos(f)),
         (n, 0) => format!("{} done, {saved} back", videos(n)),
-        (n, f) => format!("{} done, {saved} back. {} could not be pressed", videos(n), videos(f)),
+        (n, f) => format!("{} done, {saved} back. {} could not be shrunk", videos(n), videos(f)),
     }
 }
 
@@ -103,6 +103,7 @@ pub fn run() {
             commands::get_hardware_caps,
             commands::probe_files,
             commands::get_frames,
+            commands::get_footage,
             commands::get_preview,
             commands::enqueue_jobs,
             commands::pause_job,

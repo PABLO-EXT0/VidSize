@@ -24,7 +24,7 @@ internal object LibraryVideo {
                 if (it.moveToFirst()) it.getLong(0) else null
             }
         }.getOrNull() ?: throw VideoException(GONE)
-        if (size != sizeBytes) throw VideoException("The original has changed since it was pressed, so it was kept.")
+        if (size != sizeBytes) throw VideoException("The original has changed since it was shrunk, so it was kept.")
         val wanted = samples(resolver, picked, size) ?: throw VideoException(GONE)
 
         val same = mutableListOf<Pair<Long, Uri>>()

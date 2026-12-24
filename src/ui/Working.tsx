@@ -1,30 +1,29 @@
 import { isBusy, usePress } from "../store/press";
+import { viewOf } from "./view";
 
-/**
- * Shown on the Shelf and Settings while videos are being pressed, so it is clear
- * the work goes on. The moving stripes also keep the screen drawing, as the
- * press does; some phones slow down when nothing on screen moves.
- */
+/** Shown on the Shelf and Settings while videos are being shrunk, so it is clear the work goes on. */
 export function Working() {
-  const jobs = usePress((s) => s.jobs);
-  const held = usePress((s) => s.held);
+  const { jobs, held, caps, select, go } = usePress();
   const busy = jobs.filter(isBusy);
   const job = busy.find((j) => j.state === "compressing") ?? busy[0];
   if (!job) return null;
-  const more = busy.length - 1;
+  const { phase, progress, held: waiting } = viewOf(job, caps, held);
   return (
     <button
       type="button"
-      className={job.state === "compressing" ? "working live" : "working"}
+      id="working"
+      className={phase === "working" ? "live" : undefined}
       onClick={() => {
-        usePress.getState().select(job.id);
-        usePress.getState().go("press");
+        select(job.id);
+        go("press");
       }}
     >
+      <i style={{ width: `${progress * 100}%` }} />
       <b>{job.media.file_name}</b>
-      {more > 0 && <span>+{more} more</span>}
-      <em>{job.state === "paused" || (held && job.state === "queued") ? "Paused" : job.state === "queued" ? "Waiting" : `${Math.floor(job.progress)}%`}</em>
-      <i style={{ width: `${job.progress}%` }} />
+      {busy.length > 1 && <span>+{busy.length - 1} more</span>}
+      <em>
+        {phase === "paused" || waiting ? "Paused" : phase === "waiting" ? "Waiting" : `${Math.floor(progress * 100)}%`}
+      </em>
     </button>
   );
 }
