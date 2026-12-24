@@ -2,14 +2,15 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use tauri::{AppHandle, State};
 use tokio::sync::Semaphore;
 use vidsize_core::{JobOptions, MediaInfo};
 
 use crate::models::{
-    AppSettings, EnqueueRequest, Footage, HardwareCaps, HistoryRecord, LifetimeStats, PreviewFrames, ProbeResult,
-    UpdateInfo,
+    AppSettings, EnqueueRequest, FolderFile, FolderScan, Footage, HardwareCaps, HistoryRecord, LifetimeStats,
+    PreviewFrames, ProbeResult, UpdateInfo,
 };
 use crate::updater;
 use crate::AppState;
@@ -41,6 +42,32 @@ pub async fn probe_files(state: State<'_, AppState>, paths: Vec<String>) -> Resu
         }
     });
     Ok(futures_util::future::join_all(reads).await)
+}
+
+/// What is in the watched folder that VidSize has not finished with.
+#[tauri::command]
+pub async fn scan_folder(state: State<'_, AppState>, folder: String) -> Result<FolderScan, String> {
+    let done = state.history.done_with()?;
+    let watch = state.watch.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::read_dir(&folder).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("The folder {folder} is gone. Choose a new one with the folder button."),
+            _ => format!("The folder {folder} could not be opened: {e}"),
+        })?;
+        let mut found = Vec::new();
+        search(Path::new(&folder), 0, &mut found);
+        found.sort();
+        Ok(watch.scan(found, |path, size| done.contains(&(path.to_string(), size)), Instant::now()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// These were removed or shrunk, and are not to be offered from the folder again.
+#[tauri::command]
+pub async fn set_done_with(state: State<'_, AppState>, files: Vec<FolderFile>) -> Result<(), String> {
+    let files: Vec<_> = files.into_iter().map(|f| (f.path, f.size)).collect();
+    state.history.set_done_with(&files)
 }
 
 pub fn expand(paths: Vec<String>) -> Vec<String> {

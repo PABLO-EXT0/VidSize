@@ -83,6 +83,7 @@ fn stats_add_up_and_settings_are_kept() {
 
     let settings = AppSettings {
         output_dir: Some("/out".into()),
+        watch_folder: Some("/videos".into()),
         delete_original_after_verify: true,
         concurrency: 5,
         default_profile: "small".into(),

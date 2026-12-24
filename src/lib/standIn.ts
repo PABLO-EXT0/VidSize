@@ -75,6 +75,7 @@ export function standIn(): Api {
   };
   let settings: AppSettings = {
     output_dir: null,
+    watch_folder: null,
     delete_original_after_verify: false,
     concurrency: 2,
     default_profile: "medium",
@@ -203,6 +204,8 @@ export function standIn(): Api {
     openPage: async () => {},
     pickVideos: async () => CLIPS.map((c) => c.path),
     pickFolder: async () => "/videos",
+    scanFolder: async () => ({ ready: CLIPS.map((c) => ({ path: c.path, size: 1 })), waiting: 0 }),
+    setDoneWith: async () => {},
     listen: async (handlers) => void (on = handlers),
   };
 }

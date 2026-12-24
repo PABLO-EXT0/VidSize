@@ -5,6 +5,7 @@ import { POSTER_AT } from "../tide/film";
 import { MB, MIN_TRIM_SEC, plan } from "../lib/plan";
 import type {
   AppSettings,
+  FolderFile,
   HardwareCaps,
   HistoryRecord,
   JobOptions,
@@ -67,6 +68,8 @@ interface State {
   /** Files are being read. */
   adding: number;
   dragging: boolean;
+  /** Why the watched folder cannot be read, while it cannot. */
+  folderProblem: string | null;
   /** Where files were last seen over the window. */
   dropX: number | null;
   history: HistoryRecord[];
@@ -77,9 +80,14 @@ interface State {
   start(): Promise<void>;
   go(view: View): void;
   say(text: string, bad?: boolean): void;
-  addPaths(paths: string[]): Promise<void>;
+  /** Quiet is for videos that turned up by themselves: the screen stays as it is. */
+  addPaths(paths: string[], quiet?: boolean): Promise<void>;
   pickVideos(): Promise<void>;
+  /** Chooses the folder to keep an eye on. */
   pickFolder(): Promise<void>;
+  /** Looks in that folder. Asked for by hand it also says what it found. */
+  refreshFolder(byHand?: boolean): Promise<void>;
+  forgetFolder(): Promise<void>;
   select(id: string): void;
   setOptions(id: string, patch: Partial<JobOptions>): void;
   /** One drag for everything: close to a preset snaps to it, anything else is an exact size. */
@@ -138,6 +146,10 @@ const safeMb = (bytes: number): number => Math.ceil((bytes / MB) * steps(bytes))
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let counter = 0;
 
+/** How often the watched folder is looked at. */
+export const WATCH_MS = 5000;
+let watchTimer: ReturnType<typeof setInterval> | undefined;
+
 export const usePress = create<State>((set, get) => {
   const change = (id: string, patch: Partial<Job> | ((job: Job) => Partial<Job>)) =>
     set((s) => ({
@@ -185,6 +197,10 @@ export const usePress = create<State>((set, get) => {
             deletedOriginal: e.deleted_original,
           },
         });
+        void doneWith([
+          { path: job.media.path, size: job.media.size_bytes },
+          { path: e.output_path ?? "", size: e.output_size_bytes ?? 0 },
+        ]);
         void refreshHistory().catch(() => {});
         break;
     }
@@ -192,6 +208,51 @@ export const usePress = create<State>((set, get) => {
   };
   const onProgress = (e: JobProgressEvent) =>
     change(e.job_id, (j) => (j.state === "compressing" ? { progress: e.progress_pct, speed: e.speed, eta: e.eta_sec } : {}));
+
+  // Videos from the folder that are not to be tried again while they stay as they are:
+  // removed ones, and ones that would not open. A preallocated download keeps its size
+  // as it fills, so for those the time it was last written counts too.
+  const passedOver = new Set<string>();
+  const stamp = (f: FolderFile) => `${f.modified}:${key(f.path, f.size)}`;
+  const key = (path: string, size: number) => `${size}:${path}`;
+  const doneWith = async (files: { path: string; size: number }[]) => {
+    for (const f of files) passedOver.add(key(f.path, f.size));
+    await (await api()).setDoneWith(files).catch((e) => get().say(reason(e), true));
+  };
+  let looking: Promise<void> | null = null;
+
+  const watch = () => {
+    clearInterval(watchTimer);
+    if (get().settings.watch_folder) watchTimer = setInterval(() => void get().refreshFolder(), WATCH_MS);
+  };
+
+  const look = async (byHand: boolean) => {
+    const folder = get().settings.watch_folder;
+    if (!folder) return;
+    if (byHand) passedOver.clear();
+    let scan;
+    try {
+      scan = await (await api()).scanFolder(folder);
+    } catch (e) {
+      if (byHand || get().folderProblem !== reason(e)) get().say(reason(e), true);
+      set({ folderProblem: reason(e) });
+      return;
+    }
+    // Another folder may have been chosen while this one was being read.
+    if (get().settings.watch_folder !== folder) return;
+    set({ folderProblem: null });
+    const listed = new Set(get().jobs.map((j) => j.media.path));
+    const fresh = scan.ready.filter((f) => !listed.has(f.path) && !passedOver.has(key(f.path, f.size)) && !passedOver.has(stamp(f)));
+    if (fresh.length) {
+      await get().addPaths(fresh.map((f) => f.path), !byHand);
+      // What did not open is left alone until it changes.
+      const now = new Set(get().jobs.map((j) => j.media.path));
+      for (const f of fresh) if (!now.has(f.path)) passedOver.add(stamp(f));
+    } else if (byHand) {
+      const coming = scan.waiting === 1 ? "1 video is" : `${scan.waiting} videos are`;
+      get().say(scan.waiting ? `${coming} still arriving. They are added when complete.` : "Nothing new in the folder yet. New videos are added as they arrive.");
+    }
+  };
 
   return {
     ready: false,
@@ -212,12 +273,14 @@ export const usePress = create<State>((set, get) => {
       concurrency: 2,
       default_profile: "medium",
       default_codec: "hevc",
+      watch_folder: null,
     },
     jobs: [],
     held: false,
     selected: null,
     adding: 0,
     dragging: false,
+    folderProblem: null,
     dropX: null,
     history: [],
     stats: NO_STATS,
@@ -240,6 +303,9 @@ export const usePress = create<State>((set, get) => {
       // Tests every encoder, so it can take seconds. Videos can be added meanwhile.
       set({ caps: await a.caps() });
       set({ ready: true });
+      // After the encoders are known, so each video gets the right starting size.
+      watch();
+      void get().refreshFolder();
       void get().checkUpdates(true);
     },
 
@@ -251,9 +317,9 @@ export const usePress = create<State>((set, get) => {
       toastTimer = setTimeout(() => set({ toast: null }), bad ? 7000 : 4200);
     },
 
-    addPaths: async (paths) => {
+    addPaths: async (paths, quiet = false) => {
       if (!paths.length) return;
-      set((s) => ({ view: "press", adding: s.adding + 1 }));
+      set((s) => ({ view: quiet ? s.view : "press", adding: s.adding + 1 }));
       try {
         const results = await (await api()).probe(paths);
         const { settings, jobs } = get();
@@ -289,7 +355,14 @@ export const usePress = create<State>((set, get) => {
             return { ...job, options: { ...job.options, profile: "custom", custom_target_mb: safeMb(floor_bytes * 1.02) } } satisfies Job;
           });
         const again = good.length > fresh.length ? get().jobs.find((j) => j.media.path === good[0].path) : undefined;
-        set((s) => ({ jobs: [...s.jobs, ...fresh], selected: fresh[0]?.id ?? again?.id ?? s.selected }));
+        set((s) => ({
+          jobs: [...s.jobs, ...fresh],
+          selected: quiet ? (s.selected ?? fresh[0]?.id ?? null) : (fresh[0]?.id ?? again?.id ?? s.selected),
+        }));
+        if (quiet) {
+          if (fresh.length) get().say(fresh.length === 1 ? "1 new video from your folder" : `${fresh.length} new videos from your folder`);
+          return;
+        }
 
         const bad = results.filter((r) => r.error);
         if (bad.length === 1) {
@@ -300,7 +373,7 @@ export const usePress = create<State>((set, get) => {
         else if (!results.length) get().say("There are no videos in there", true);
         else if (!fresh.length) get().say(good.length === 1 ? "That video is already here" : "Those videos are already here");
       } catch (e) {
-        get().say(reason(e), true);
+        if (!quiet) get().say(reason(e), true);
       } finally {
         set((s) => ({ adding: s.adding - 1 }));
       }
@@ -313,7 +386,23 @@ export const usePress = create<State>((set, get) => {
     },
     pickFolder: async () => {
       const path = await (await api()).pickFolder().catch(() => null);
-      if (path) await get().addPaths([path]);
+      if (!path) return;
+      await get().saveSettings({ watch_folder: path });
+      set({ view: "press", folderProblem: null });
+      watch();
+      await get().refreshFolder(true);
+    },
+    refreshFolder: async (byHand = false) => {
+      // One look at a time. A look asked for by hand follows the one under way.
+      if (looking && !byHand) return looking;
+      while (looking) await looking;
+      looking = look(byHand).finally(() => (looking = null));
+      return looking;
+    },
+    forgetFolder: async () => {
+      await get().saveSettings({ watch_folder: null });
+      set({ folderProblem: null });
+      watch();
     },
 
     select: (selected) => set({ selected }),
@@ -455,6 +544,8 @@ export const usePress = create<State>((set, get) => {
       const at = get().jobs.findIndex((j) => j.id === id);
       if (at < 0) return;
       if (isBusy(get().jobs[at])) void get().stop(id);
+      const { media } = get().jobs[at];
+      void doneWith([{ path: media.path, size: media.size_bytes }]);
       set((s) => {
         const jobs = s.jobs.filter((j) => j.id !== id);
         return { jobs, selected: s.selected === id ? ((jobs[at] ?? jobs[at - 1])?.id ?? null) : s.selected };
