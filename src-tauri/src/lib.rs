@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod engine;
 pub mod ffmpeg;
+pub mod folder;
 pub mod history;
 pub mod models;
 pub mod process;
@@ -30,6 +31,7 @@ pub struct AppState {
     /// Pictures for the interface are made two at a time, so a long queue of
     /// thumbnails does not slow down the encoding.
     pub pictures: Semaphore,
+    pub watch: Arc<folder::Watch>,
 }
 
 struct AppEvents(AppHandle);
@@ -96,7 +98,7 @@ pub fn run() {
 
             let events = Arc::new(AppEvents(app.handle().clone()));
             let runner = Runner::new(engine.clone(), events, history.clone(), settings.concurrency);
-            app.manage(AppState { engine, history, runner, pictures: Semaphore::new(2) });
+            app.manage(AppState { engine, history, runner, pictures: Semaphore::new(2), watch: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -120,6 +122,8 @@ pub fn run() {
             commands::show_file,
             commands::check_updates,
             commands::install_update,
+            commands::scan_folder,
+            commands::set_done_with,
         ])
         .build(tauri::generate_context!())
         .expect("VidSize could not start")

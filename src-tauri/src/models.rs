@@ -132,6 +132,23 @@ pub struct AppSettings {
     pub concurrency: usize,
     pub default_profile: String,
     pub default_codec: String,
+    /// The folder new videos are picked up from, with the folders inside it.
+    #[serde(default)]
+    pub watch_folder: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderFile {
+    pub path: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FolderScan {
+    /// Complete videos VidSize has not finished with.
+    pub ready: Vec<FolderFile>,
+    /// Videos that look as if they are still arriving.
+    pub waiting: usize,
 }
 
 impl Default for AppSettings {
@@ -142,6 +159,7 @@ impl Default for AppSettings {
             concurrency: 2,
             default_profile: "medium".to_string(),
             default_codec: "hevc".to_string(),
+            watch_folder: None,
         }
     }
 }

@@ -3,6 +3,8 @@
 import type {
   AppSettings,
   EnqueueRequest,
+  FolderFile,
+  FolderScan,
   Footage,
   HardwareCaps,
   HistoryRecord,
@@ -29,6 +31,9 @@ export interface Api {
   caps(): Promise<HardwareCaps>;
   version(): Promise<string>;
   probe(paths: string[]): Promise<ProbeResult[]>;
+  scanFolder(folder: string): Promise<FolderScan>;
+  /** Removed or shrunk: not to be offered from the folder again. */
+  setDoneWith(files: FolderFile[]): Promise<void>;
   frames(media: MediaInfo, at: number[], height: number): Promise<string[]>;
   /** A few moving seconds, starting there. */
   footage(media: MediaInfo, from: number, height: number): Promise<Footage>;
@@ -74,6 +79,8 @@ async function tauriApi(): Promise<Api> {
     caps: () => invoke("get_hardware_caps"),
     version: getVersion,
     probe: (paths) => invoke("probe_files", { paths }),
+    scanFolder: (folder) => invoke("scan_folder", { folder }),
+    setDoneWith: (files) => invoke("set_done_with", { files }),
     frames: (media, at, height) => invoke("get_frames", { media, at, height }),
     footage: (media, from, height) => invoke("get_footage", { media, from, height }),
     preview: (media, options, at) => invoke("get_preview", { media, options, at }),

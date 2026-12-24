@@ -170,6 +170,19 @@ export interface AppSettings {
   concurrency: number;
   default_profile: Profile;
   default_codec: Codec;
+  /** New videos in here, and in folders inside it, are picked up by themselves. */
+  watch_folder: string | null;
+}
+
+export interface FolderFile {
+  path: string;
+  size: number;
+}
+
+export interface FolderScan {
+  ready: FolderFile[];
+  /** Videos that look as if they are still arriving. */
+  waiting: number;
 }
 
 export interface UpdateInfo {

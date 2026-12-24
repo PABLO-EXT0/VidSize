@@ -371,6 +371,40 @@ nav {
   stroke-width: 2.1;
 }
 
+#folder {
+  position: relative;
+  display: flex;
+}
+#folder-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  display: grid;
+  width: min(280px, calc(100vw - 24px));
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  background: var(--tone-2);
+}
+#folder-menu p {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#folder-menu button {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+#folder-menu button:hover,
+#folder-menu button:focus-visible {
+  background: rgba(255, 255, 255, 0.09);
+}
+
 /* The tank's own words */
 #press {
   position: fixed;

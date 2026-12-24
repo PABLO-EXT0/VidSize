@@ -68,8 +68,61 @@ function useLeaving(view: Screen): Screen | null {
   return now === view ? was : now;
 }
 
+/** Picks a folder the first time; after that it offers that one again, or another. */
+function FolderButton() {
+  const { settings, folderProblem, pickFolder, refreshFolder, forgetFolder } = usePress();
+  const folder = settings.watch_folder;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    addEventListener("pointerdown", away);
+    addEventListener("keydown", away);
+    return () => {
+      removeEventListener("pointerdown", away);
+      removeEventListener("keydown", away);
+    };
+  }, [open]);
+  const choose = (act: () => Promise<void>) => () => {
+    setOpen(false);
+    void act();
+  };
+  const label = folder ? "Your folder" : "Add a folder";
+  return (
+    <div id="folder" ref={box}>
+      <button
+        type="button"
+        className={folderProblem ? "nav icon folder news" : "nav icon folder"}
+        aria-label={label}
+        aria-expanded={folder ? open : undefined}
+        title={folderProblem ?? label}
+        onClick={() => (folder ? setOpen(!open) : void pickFolder())}
+      >
+        <Icon name="folder" />
+      </button>
+      {open && folder && (
+        <div id="folder-menu">
+          <p>{folderProblem ?? folder}</p>
+          <button type="button" onClick={choose(() => refreshFolder(true))}>
+            Refresh this folder
+          </button>
+          <button type="button" onClick={choose(pickFolder)}>
+            Choose a new folder
+          </button>
+          <button type="button" onClick={choose(forgetFolder)}>
+            Stop watching it
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Header() {
-  const { view, go, caps, adding, update, pickVideos, pickFolder } = usePress();
+  const { view, go, caps, adding, update, pickVideos } = usePress();
   const [loud, setLoud] = useState(sound.on);
   const news = update.info?.update_available;
   const tab = (to: Screen, name: string) => (
@@ -108,15 +161,7 @@ function Header() {
           <Icon name={loud ? "loud" : "quiet"} />
         </button>
         {caps.platform !== "android" && (
-          <button
-            type="button"
-            className="nav icon folder"
-            aria-label="Add a folder"
-            title="Add a folder"
-            onClick={() => void pickFolder()}
-          >
-            <Icon name="folder" />
-          </button>
+          <FolderButton />
         )}
         <button type="button" className="nav add" onClick={() => void pickVideos()}>
           <Icon name="plus" />

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../../crates/vidsize-core/fixtures/plan_cases.json";
 import { replaceApi, type Api, type Handlers } from "../lib/api";
 import { ends } from "../lib/format";
@@ -61,6 +61,7 @@ const fake = {
   version: async () => "1.2.3",
   settings: async () => ({
     output_dir: null,
+    watch_folder: null,
     delete_original_after_verify: false,
     concurrency: 2,
     default_profile: "medium",
@@ -87,6 +88,47 @@ beforeEach(async () => {
   usePress.setState(start, true);
   replaceApi(fake);
   await s().start();
+});
+
+describe("the watched folder", () => {
+  let inFolder: { path: string; size: number }[];
+  let done: string[];
+  beforeEach(async () => {
+    inFolder = [{ path: "/v/a.mp4", size: 1 }];
+    done = [];
+    fake.pickFolder = async () => "/v";
+    // Like the app, the fake leaves out what it was told is finished with.
+    fake.scanFolder = async () => ({ ready: inFolder.filter((f) => !done.includes(f.path)), waiting: 0 });
+    fake.setDoneWith = async (list) => void done.push(...list.map((f) => f.path));
+    await s().pickFolder();
+  });
+  afterEach(() => s().forgetFolder());
+
+  it("adds what is there, then what arrives, without leaving the screen", async () => {
+    expect(s().settings.watch_folder).toBe("/v");
+    expect(s().jobs.map((j) => j.media.path)).toEqual(["/v/a.mp4"]);
+    s().go("shelf");
+    inFolder.push({ path: "/v/b.mp4", size: 1 });
+    await s().refreshFolder();
+    expect(s().jobs).toHaveLength(2);
+    expect(s().view).toBe("shelf");
+    expect(s().selected).toBe(job(0).id);
+    expect(sent).toHaveLength(0);
+  });
+  it("does not bring a removed video back", async () => {
+    s().remove(job().id);
+    await s().refreshFolder(true);
+    expect(s().jobs).toHaveLength(0);
+    await vi.waitFor(() => expect(done).toEqual(["/v/a.mp4"]));
+  });
+  it("says so when the folder is gone", async () => {
+    fake.scanFolder = async () => {
+      throw "The folder /v is gone.";
+    };
+    await s().refreshFolder();
+    expect(s().folderProblem).toBe("The folder /v is gone.");
+    expect(s().toast).toMatchObject({ bad: true, text: "The folder /v is gone." });
+  });
 });
 
 describe("adding", () => {
