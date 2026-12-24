@@ -6,6 +6,7 @@ pub mod ffmpeg;
 pub mod folder;
 pub mod history;
 pub mod models;
+pub mod mover;
 pub mod process;
 pub mod runner;
 pub mod updater;
@@ -124,6 +125,7 @@ pub fn run() {
             commands::install_update,
             commands::scan_folder,
             commands::set_done_with,
+            commands::move_to_output,
         ])
         .build(tauri::generate_context!())
         .expect("VidSize could not start")

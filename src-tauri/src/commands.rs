@@ -12,8 +12,7 @@ use crate::models::{
     AppSettings, EnqueueRequest, FolderFile, FolderScan, Footage, HardwareCaps, HistoryRecord, LifetimeStats,
     PreviewFrames, ProbeResult, UpdateInfo,
 };
-use crate::updater;
-use crate::AppState;
+use crate::{mover, updater, AppState};
 
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "mxf", "vob",
@@ -68,6 +67,24 @@ pub async fn scan_folder(state: State<'_, AppState>, folder: String) -> Result<F
 pub async fn set_done_with(state: State<'_, AppState>, files: Vec<FolderFile>) -> Result<(), String> {
     let files: Vec<_> = files.into_iter().map(|f| (f.path, f.size)).collect();
     state.history.set_done_with(&files)
+}
+
+/// Moves a video that is not being shrunk, as it is, into the "Save to" folder,
+/// and returns its new path. The watched folder does not offer it again there.
+#[tauri::command]
+pub async fn move_to_output(state: State<'_, AppState>, path: String, size: u64) -> Result<String, String> {
+    let folder = state.history.get_settings()?.output_dir.ok_or("Choose a folder under Save to in Settings first.")?;
+    let history = state.history.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let moved = mover::move_into(Path::new(&path), Path::new(&folder), size, |to| {
+            if let Err(e) = history.set_done_with(&[(to.to_string_lossy().into_owned(), size)]) {
+                tracing::warn!("{e}");
+            }
+        })?;
+        Ok(moved.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub fn expand(paths: Vec<String>) -> Vec<String> {

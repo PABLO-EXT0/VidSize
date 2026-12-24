@@ -206,6 +206,7 @@ export function standIn(): Api {
     pickFolder: async () => "/videos",
     scanFolder: async () => ({ ready: CLIPS.map((c) => ({ path: c.path, size: 1 })), waiting: 0 }),
     setDoneWith: async () => {},
+    moveToOutput: async (path) => path.replace(/^.*\//, `${settings.output_dir}/`),
     listen: async (handlers) => void (on = handlers),
   };
 }

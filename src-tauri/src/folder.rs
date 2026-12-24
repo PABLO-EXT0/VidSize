@@ -45,7 +45,7 @@ impl Watch {
             }
             let old = !sighting.changed && modified.elapsed().is_ok_and(|age| age >= OLD);
             let settled = old || now.duration_since(sighting.since) >= SETTLE;
-            if size > 0 && settled && !has_unfinished_neighbour(&path) && !being_written(&path) {
+            if size > 0 && settled && !is_unfinished(&path) && !being_written(&path) {
                 let stamp = modified.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
                 scan.ready.push(FolderFile { path: text, size, modified: stamp });
             } else {
@@ -69,7 +69,7 @@ fn is_working_file(path: &Path) -> bool {
     last == "temp" || last.strip_prefix('f').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-fn has_unfinished_neighbour(path: &Path) -> bool {
+pub(crate) fn is_unfinished(path: &Path) -> bool {
     UNFINISHED.iter().any(|end| {
         let mut name = path.as_os_str().to_owned();
         name.push(end);
@@ -79,14 +79,14 @@ fn has_unfinished_neighbour(path: &Path) -> bool {
 
 /// Windows can say whether another program still has the file open for writing.
 #[cfg(windows)]
-fn being_written(path: &Path) -> bool {
+pub(crate) fn being_written(path: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     const SHARE_READ: u32 = 1;
     std::fs::OpenOptions::new().read(true).share_mode(SHARE_READ).open(path).is_err()
 }
 
 #[cfg(not(windows))]
-fn being_written(_path: &Path) -> bool {
+pub(crate) fn being_written(_path: &Path) -> bool {
     false
 }
 

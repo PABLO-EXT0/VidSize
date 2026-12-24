@@ -34,6 +34,8 @@ export interface Api {
   scanFolder(folder: string): Promise<FolderScan>;
   /** Removed or shrunk: not to be offered from the folder again. */
   setDoneWith(files: FolderFile[]): Promise<void>;
+  /** Into the "Save to" folder, as it is. Returns where it ended up. */
+  moveToOutput(path: string, size: number): Promise<string>;
   frames(media: MediaInfo, at: number[], height: number): Promise<string[]>;
   /** A few moving seconds, starting there. */
   footage(media: MediaInfo, from: number, height: number): Promise<Footage>;
@@ -81,6 +83,7 @@ async function tauriApi(): Promise<Api> {
     probe: (paths) => invoke("probe_files", { paths }),
     scanFolder: (folder) => invoke("scan_folder", { folder }),
     setDoneWith: (files) => invoke("set_done_with", { files }),
+    moveToOutput: (path, size) => invoke("move_to_output", { path, size }),
     frames: (media, at, height) => invoke("get_frames", { media, at, height }),
     footage: (media, from, height) => invoke("get_footage", { media, from, height }),
     preview: (media, options, at) => invoke("get_preview", { media, options, at }),
