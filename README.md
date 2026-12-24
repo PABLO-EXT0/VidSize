@@ -50,3 +50,19 @@ npm run tauri:dev:linux
 GNU General Public License v3.0 — see [LICENSE](LICENSE).
 
 The desktop packages include unmodified GPL builds of [FFmpeg](https://ffmpeg.org) from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds). Its licence and a source notice are installed with the app.
+
+## Uninstall
+
+Windows: Settings > Apps > Installed apps > VidSize > Uninstall.
+
+## Code signing policy
+
+Windows releases are not signed yet. This project is applying to SignPath Foundation. Once accepted: free code
+signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+Author, reviewer and approver: [PABLO-EXT0](https://github.com/PABLO-EXT0)
+
+## Privacy
+
+VidSize has no telemetry and no analytics. Videos are processed on your device and are never uploaded. It uses the
+network only to check GitHub for a newer version when it starts or when you ask, and to download an update.
