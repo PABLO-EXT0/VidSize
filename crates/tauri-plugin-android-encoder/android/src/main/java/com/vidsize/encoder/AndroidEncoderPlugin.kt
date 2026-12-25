@@ -142,6 +142,8 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onResume(activity: AppCompatActivity) {
         screen = activity
+        // A new activity of a running app gets no load or onNewIntent. Taking twice adds nothing.
+        shared.take(activity.intent)
         transcoder.reopen()
         applyKeepScreenOn()
     }

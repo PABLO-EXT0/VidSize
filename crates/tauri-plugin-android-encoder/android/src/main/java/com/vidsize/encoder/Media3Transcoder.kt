@@ -510,7 +510,8 @@ class Media3Transcoder(private val context: Context) {
     private fun publishLegacy(source: File, displayName: String): Published {
         val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "VidSize")
         if (!folder.isDirectory && !folder.mkdirs()) throw VideoException("The new file could not be saved")
-        val stem = displayName.removeSuffix(".mp4")
+        // The name comes from whoever sent the video, and must not lead out of the folder.
+        val stem = displayName.removeSuffix(".mp4").replace('/', '_').replace('\\', '_')
         val target = generateSequence(1) { it + 1 }
             .map { File(folder, if (it == 1) "$stem.mp4" else "${stem}_$it.mp4") }
             // Creating it claims the name, so two jobs never share one.
