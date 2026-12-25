@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useBack } from "../lib/back";
 import { reason } from "../lib/api";
 import { bytes } from "../lib/format";
 import { usePress } from "../store/press";
@@ -29,6 +30,7 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
   const left = useRef<HTMLParagraphElement>(null);
   const right = useRef<HTMLParagraphElement>(null);
   const { id } = v;
+  useBack(true, onClose);
 
   useEffect(() => {
     let open = true;

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useBack } from "../lib/back";
 import { Brim } from "../tide/glass";
 import { sound } from "../tide/sound";
 import { tank, type Tick } from "../tide/tank";
@@ -97,6 +98,7 @@ export const PHONE = "(max-width: 559px)";
 /** The browser's own dialog: it keeps the keyboard inside and closes on Escape. */
 export function Dialog(props: { label: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useBack(true, props.onClose);
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
