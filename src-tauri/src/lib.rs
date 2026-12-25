@@ -38,9 +38,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    fn previews(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Arc<engine::Control>>> {
+    fn previews(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Arc<engine::Control>>> {
         self.previews.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -57,20 +55,11 @@ impl Events for AppEvents {
     }
 
     fn all_done(&self, finished: usize, failed: usize, saved_bytes: i64) {
-        let watching = self
-            .0
-            .get_webview_window("main")
-            .and_then(|w| w.is_focused().ok())
-            .unwrap_or(false);
+        let watching = self.0.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
         if watching {
             return;
         }
-        let notice = self
-            .0
-            .notification()
-            .builder()
-            .title("VidSize")
-            .body(done_message(finished, failed, saved_bytes));
+        let notice = self.0.notification().builder().title("VidSize").body(done_message(finished, failed, saved_bytes));
         // Without a name Android shows a plain "i". This one lives in the Android plugin's resources.
         #[cfg(target_os = "android")]
         let notice = notice.icon("ic_stat_vidsize");
@@ -84,35 +73,19 @@ impl Events for AppEvents {
 }
 
 fn done_message(finished: usize, failed: usize, saved_bytes: i64) -> String {
-    let videos = |n: usize| {
-        if n == 1 {
-            "1 video".to_string()
-        } else {
-            format!("{n} videos")
-        }
-    };
+    let videos = |n: usize| if n == 1 { "1 video".to_string() } else { format!("{n} videos") };
     let mb = saved_bytes.max(0) as f64 / 1024.0 / 1024.0;
-    let saved = if mb >= 1024.0 {
-        format!("{:.2} GB", mb / 1024.0)
-    } else {
-        format!("{mb:.0} MB")
-    };
+    let saved = if mb >= 1024.0 { format!("{:.2} GB", mb / 1024.0) } else { format!("{mb:.0} MB") };
     match (finished, failed) {
         (0, f) => format!("{} could not be shrunk", videos(f)),
         (n, 0) => format!("{} done, {saved} back", videos(n)),
-        (n, f) => format!(
-            "{} done, {saved} back. {} could not be shrunk",
-            videos(n),
-            videos(f)
-        ),
+        (n, f) => format!("{} done, {saved} back. {} could not be shrunk", videos(n), videos(f)),
     }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .try_init();
+    let _ = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).try_init();
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -128,8 +101,7 @@ pub fn run() {
             let history = HistoryDb::open_or_reset(&data_dir).map_err(std::io::Error::other)?;
             let settings = history.get_settings().unwrap_or_default();
             #[cfg(target_os = "android")]
-            let engine: Arc<dyn Engine> =
-                Arc::new(android::AndroidEngine::new(app.handle().clone()));
+            let engine: Arc<dyn Engine> = Arc::new(android::AndroidEngine::new(app.handle().clone()));
             #[cfg(not(target_os = "android"))]
             let engine: Arc<dyn Engine> = Arc::new(ffmpeg::FfmpegEngine::default());
 
@@ -138,20 +110,8 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { early.caps().await });
 
             let events = Arc::new(AppEvents(app.handle().clone()));
-            let runner = Runner::new(
-                engine.clone(),
-                events,
-                history.clone(),
-                settings.concurrency,
-            );
-            app.manage(AppState {
-                engine,
-                history,
-                runner,
-                pictures: Semaphore::new(2),
-                watch: Default::default(),
-                previews: Default::default(),
-            });
+            let runner = Runner::new(engine.clone(), events, history.clone(), settings.concurrency);
+            app.manage(AppState { engine, history, runner, pictures: Semaphore::new(2), watch: Default::default(), previews: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

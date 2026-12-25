@@ -14,18 +14,12 @@ const SETTLE: Duration = Duration::from_secs(10);
 /// How many numbered names are tried before giving up.
 const NAMES: u32 = 1000;
 
-const CHANGING: &str =
-    "That video is still being written, so it was not moved. Try again when it is complete.";
+const CHANGING: &str = "That video is still being written, so it was not moved. Try again when it is complete.";
 
 /// Moves `from` into `folder` and returns where it ended up. `size` is what the
 /// video weighed when it was added. `placing` hears each new path before the
 /// video appears there.
-pub fn move_into(
-    from: &Path,
-    folder: &Path,
-    size: u64,
-    placing: impl Fn(&Path),
-) -> Result<PathBuf, String> {
+pub fn move_into(from: &Path, folder: &Path, size: u64, placing: impl Fn(&Path)) -> Result<PathBuf, String> {
     move_with(from, folder, size, placing, |a, b| std::fs::rename(a, b))
 }
 
@@ -37,24 +31,16 @@ fn move_with(
     placing: impl Fn(&Path),
     rename: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<PathBuf, String> {
-    let before = std::fs::metadata(from).map_err(|_| {
-        "The video is no longer there. It may have been moved or renamed.".to_string()
-    })?;
+    let before = std::fs::metadata(from)
+        .map_err(|_| "The video is no longer there. It may have been moved or renamed.".to_string())?;
     if !folder.is_dir() {
-        return Err(format!(
-            "The folder {} is gone. Choose another one in Settings.",
-            folder.display()
-        ));
+        return Err(format!("The folder {} is gone. Choose another one in Settings.", folder.display()));
     }
     let here = from.parent().and_then(|p| p.canonicalize().ok());
     if here.is_some() && here == folder.canonicalize().ok() {
         return Err("That video is already in that folder.".into());
     }
-    let fresh = before
-        .modified()
-        .ok()
-        .and_then(|m| m.elapsed().ok())
-        .is_some_and(|age| age < SETTLE);
+    let fresh = before.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age < SETTLE);
     if before.len() != size || fresh || folder::is_unfinished(from) || open_for_writing(from) {
         return Err(CHANGING.into());
     }
@@ -82,10 +68,7 @@ fn copy_across(
 ) -> Result<PathBuf, String> {
     let failed = |e: io::Error| match e.kind() {
         ErrorKind::StorageFull => {
-            format!(
-                "There is not enough room in {}. The video stays where it was.",
-                folder.display()
-            )
+            format!("There is not enough room in {}. The video stays where it was.", folder.display())
         }
         _ => format!("The video could not be moved, so it stays where it was: {e}"),
     };
@@ -93,11 +76,7 @@ fn copy_across(
     let part = folder.join(format!(".vidsize-{}.part", uuid::Uuid::new_v4()));
     let result = (|| {
         let mut source = File::open(from).map_err(failed)?;
-        let mut copy = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)
-            .map_err(failed)?;
+        let mut copy = OpenOptions::new().write(true).create_new(true).open(&part).map_err(failed)?;
         let copied = io::copy(&mut source, &mut copy).map_err(failed)?;
         // The date travels with the video. Not every drive can store it.
         if let Ok(modified) = before.modified() {
@@ -156,10 +135,7 @@ fn reserve(folder: &Path, name: &Path) -> Result<PathBuf, String> {
             Err(e) => return Err(format!("VidSize cannot save to {}: {e}", folder.display())),
         }
     }
-    Err(format!(
-        "{} already has too many videos with that name",
-        folder.display()
-    ))
+    Err(format!("{} already has too many videos with that name", folder.display()))
 }
 
 /// Makes the new name survive a power cut before the old one is removed.
@@ -181,26 +157,17 @@ fn sync_folder(_folder: &Path) -> io::Result<()> {
 /// for the person's own programs, which is where downloads come from.
 #[cfg(target_os = "linux")]
 fn open_for_writing(path: &Path) -> bool {
-    let Ok(path) = path.canonicalize() else {
-        return false;
-    };
-    let Ok(processes) = std::fs::read_dir("/proc") else {
-        return false;
-    };
+    let Ok(path) = path.canonicalize() else { return false };
+    let Ok(processes) = std::fs::read_dir("/proc") else { return false };
     processes.flatten().any(|process| {
-        let Ok(open) = std::fs::read_dir(process.path().join("fd")) else {
-            return false;
-        };
+        let Ok(open) = std::fs::read_dir(process.path().join("fd")) else { return false };
         open.flatten().any(|fd| {
             std::fs::read_link(fd.path()).is_ok_and(|to| to == path)
-                && std::fs::read_to_string(process.path().join("fdinfo").join(fd.file_name()))
-                    .is_ok_and(|info| {
-                        let flags = info.lines().find_map(|l| l.strip_prefix("flags:"));
-                        // The last two bits: 0 reads, 1 writes, 2 does both.
-                        flags
-                            .and_then(|f| u32::from_str_radix(f.trim(), 8).ok())
-                            .is_some_and(|f| f & 3 != 0)
-                    })
+                && std::fs::read_to_string(process.path().join("fdinfo").join(fd.file_name())).is_ok_and(|info| {
+                    let flags = info.lines().find_map(|l| l.strip_prefix("flags:"));
+                    // The last two bits: 0 reads, 1 writes, 2 does both.
+                    flags.and_then(|f| u32::from_str_radix(f.trim(), 8).ok()).is_some_and(|f| f & 3 != 0)
+                })
         })
     })
 }
@@ -223,10 +190,8 @@ mod tests {
     }
 
     fn names(dir: &Path) -> Vec<String> {
-        let mut all: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
+        let mut all: Vec<_> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         all.sort();
         all
     }
@@ -246,10 +211,7 @@ mod tests {
     fn moves_the_video_and_says_where_first() {
         let (from, to, clip) = dirs();
         let said = std::cell::RefCell::new(Vec::new());
-        let at = move_into(&clip, to.path(), 9, |p| {
-            said.borrow_mut().push(p.to_path_buf())
-        })
-        .unwrap();
+        let at = move_into(&clip, to.path(), 9, |p| said.borrow_mut().push(p.to_path_buf())).unwrap();
         assert_eq!(at, to.path().join("clip.mp4"));
         assert_eq!(said.borrow().as_slice(), std::slice::from_ref(&at));
         assert_eq!(std::fs::read(at).unwrap(), b"the video");
@@ -268,14 +230,8 @@ mod tests {
                 move_into(&clip, to.path(), 9, |_| {})
             };
             assert_eq!(at.unwrap(), to.path().join("clip (3).mp4"));
-            assert_eq!(
-                std::fs::read(to.path().join("clip.mp4")).unwrap(),
-                b"someone else"
-            );
-            assert_eq!(
-                std::fs::read(to.path().join("clip (3).mp4")).unwrap(),
-                b"the video"
-            );
+            assert_eq!(std::fs::read(to.path().join("clip.mp4")).unwrap(), b"someone else");
+            assert_eq!(std::fs::read(to.path().join("clip (3).mp4")).unwrap(), b"the video");
         }
     }
 
@@ -296,8 +252,7 @@ mod tests {
         // The size and date were noted before more arrived.
         let before = std::fs::metadata(&clip).unwrap();
         file(&clip, b"the video, and more");
-        let error =
-            copy_across(&clip, to.path(), Path::new("clip.mp4"), &before, |_| {}).unwrap_err();
+        let error = copy_across(&clip, to.path(), Path::new("clip.mp4"), &before, |_| {}).unwrap_err();
         assert_eq!(error, CHANGING);
         assert_eq!(names(from.path()), ["clip.mp4"]);
         assert!(names(to.path()).is_empty());
@@ -325,10 +280,7 @@ mod tests {
     fn leaves_a_file_another_program_is_writing() {
         let (_from, to, clip) = dirs();
         let writer = File::options().append(true).open(&clip).unwrap();
-        assert_eq!(
-            move_into(&clip, to.path(), 9, |_| {}).unwrap_err(),
-            CHANGING
-        );
+        assert_eq!(move_into(&clip, to.path(), 9, |_| {}).unwrap_err(), CHANGING);
         drop(writer);
         let _reader = File::open(&clip).unwrap();
         move_into(&clip, to.path(), 9, |_| {}).unwrap();
@@ -338,13 +290,9 @@ mod tests {
     fn says_why_when_there_is_nowhere_to_go() {
         let (from, to, clip) = dirs();
         let gone = to.path().join("unplugged");
-        assert!(move_into(&clip, &gone, 9, |_| {})
-            .unwrap_err()
-            .contains("is gone"));
+        assert!(move_into(&clip, &gone, 9, |_| {}).unwrap_err().contains("is gone"));
         assert!(!gone.exists());
-        assert!(move_into(&clip, from.path(), 9, |_| {})
-            .unwrap_err()
-            .contains("already in"));
+        assert!(move_into(&clip, from.path(), 9, |_| {}).unwrap_err().contains("already in"));
         assert_eq!(names(from.path()), ["clip.mp4"]);
     }
 
@@ -357,10 +305,6 @@ mod tests {
         let size: usize = std::env::var("VIDSIZE_BYTES").map_or(9, |v| v.parse().unwrap());
         file(&clip, &vec![7; size]);
         let result = move_into(&clip, &other, size as u64, |_| {});
-        println!(
-            "{result:?} left in source: {:?}, in other: {:?}",
-            names(from.path()),
-            names(&other)
-        );
+        println!("{result:?} left in source: {:?}, in other: {:?}", names(from.path()), names(&other));
     }
 }

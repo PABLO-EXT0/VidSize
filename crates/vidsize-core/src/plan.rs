@@ -90,10 +90,7 @@ pub fn target_size(media: &MediaInfo, down: bool) -> (u32, u32) {
 
 /// Containers other than MP4 can hold sound that MP4 players will not play.
 pub fn can_copy_audio(codec: Option<&str>) -> bool {
-    matches!(
-        codec,
-        Some("aac" | "mp3" | "ac3" | "eac3" | "alac" | "opus")
-    )
+    matches!(codec, Some("aac" | "mp3" | "ac3" | "eac3" | "alac" | "opus"))
 }
 
 pub fn audio_bps(media: &MediaInfo, mode: AudioMode) -> f64 {
@@ -113,10 +110,7 @@ fn source_audio_bps(media: &MediaInfo) -> f64 {
     if !media.has_audio {
         return 0.0;
     }
-    media
-        .audio_bitrate_bps
-        .filter(|b| *b > 0)
-        .map_or(ASSUMED_AUDIO_BPS, |b| b as f64)
+    media.audio_bitrate_bps.filter(|b| *b > 0).map_or(ASSUMED_AUDIO_BPS, |b| b as f64)
 }
 
 fn min_bits_per_pixel(codec: Codec, above_1080: bool) -> f64 {
@@ -125,41 +119,27 @@ fn min_bits_per_pixel(codec: Codec, above_1080: bool) -> f64 {
         Codec::H264 => 0.055,
         Codec::Av1 => 0.028,
     };
-    if above_1080 {
-        floor.max(0.055)
-    } else {
-        floor
-    }
+    if above_1080 { floor.max(0.055) } else { floor }
 }
 
 /// Extra frames look like their neighbours, so 60 fps needs about half as much
 /// again as 30 fps, not twice as much.
 fn detail_rate(width: u32, height: u32, fps: f64) -> f64 {
     let fps = if fps > 0.0 { fps } else { 30.0 };
-    let counted = if fps > 30.0 {
-        30.0 * (fps / 30.0).powf(0.6)
-    } else {
-        fps
-    };
+    let counted = if fps > 30.0 { 30.0 * (fps / 30.0).powf(0.6) } else { fps };
     width as f64 * height as f64 * counted
 }
 
 pub fn plan(media: &MediaInfo, options: &JobOptions, caps: &EncoderCaps) -> Plan {
     let (start, duration, trimmed) = kept_range(media, options);
-    let share = if trimmed {
-        duration / media.duration_sec
-    } else {
-        1.0
-    };
+    let share = if trimmed { duration / media.duration_sec } else { 1.0 };
     let source_bytes = media.size_bytes as f64 * share;
     let source_total_bps = if media.duration_sec > 0.0 {
         media.size_bytes as f64 * 8.0 / media.duration_sec
     } else {
         media.bitrate_bps as f64
     };
-    let source_video_bps = (source_total_bps - source_audio_bps(media))
-        .max(source_total_bps * 0.25)
-        .max(1.0);
+    let source_video_bps = (source_total_bps - source_audio_bps(media)).max(source_total_bps * 0.25).max(1.0);
 
     let big = media.width.min(media.height) > 1080;
     let down = options.downscale_1080 && big;
@@ -181,9 +161,7 @@ pub fn plan(media: &MediaInfo, options: &JobOptions, caps: &EncoderCaps) -> Plan
         let smaller_picture = if down { 0.56 } else { 1.0 };
         (source_video_bps * ratio * smaller_picture).max(MIN_VIDEO_BPS.min(source_video_bps))
     };
-    let exact = options
-        .custom_target_mb
-        .filter(|mb| options.profile == Profile::Custom && *mb > 0.0);
+    let exact = options.custom_target_mb.filter(|mb| options.profile == Profile::Custom && *mb > 0.0);
     let video = match exact {
         Some(mb) => (mb * MB * 8.0 * TARGET_SHARE / duration - audio).max(MIN_VIDEO_BPS),
         None => preset(options.profile),
@@ -193,8 +171,7 @@ pub fn plan(media: &MediaInfo, options: &JobOptions, caps: &EncoderCaps) -> Plan
         None => bytes(video),
     };
 
-    let floor_video =
-        min_bits_per_pixel(options.codec, big && !down) * detail_rate(width, height, media.fps);
+    let floor_video = min_bits_per_pixel(options.codec, big && !down) * detail_rate(width, height, media.fps);
     let floor_bytes = bytes(floor_video);
     let quality = video / floor_video;
 
@@ -222,10 +199,7 @@ pub fn plan(media: &MediaInfo, options: &JobOptions, caps: &EncoderCaps) -> Plan
             _ => Note::HdrKept,
         });
     }
-    if media.has_audio
-        && options.audio_mode == AudioMode::Keep
-        && !can_copy_audio(media.audio_codec.as_deref())
-    {
+    if media.has_audio && options.audio_mode == AudioMode::Keep && !can_copy_audio(media.audio_codec.as_deref()) {
         notes.push(Note::AudioConverted);
     }
     if media.audio_tracks > 1 && options.audio_mode != AudioMode::Mute {
@@ -250,11 +224,7 @@ pub fn plan(media: &MediaInfo, options: &JobOptions, caps: &EncoderCaps) -> Plan
         audio_bps: audio.round() as u64,
         source_bytes: source_bytes.round() as u64,
         output_bytes: output_bytes.round() as u64,
-        reduction_pct: if source_bytes > 0.0 {
-            (1.0 - output_bytes / source_bytes) * 100.0
-        } else {
-            0.0
-        },
+        reduction_pct: if source_bytes > 0.0 { (1.0 - output_bytes / source_bytes) * 100.0 } else { 0.0 },
         floor_bytes: floor_bytes.round() as u64,
         large_bytes: bytes(preset(Profile::Large)).round() as u64,
         medium_bytes: bytes(preset(Profile::Medium)).round() as u64,

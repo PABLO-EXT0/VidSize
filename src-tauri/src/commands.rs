@@ -9,16 +9,15 @@ use tauri::{AppHandle, State};
 use tokio::sync::Semaphore;
 use vidsize_core::{JobOptions, MediaInfo};
 
-use crate::engine::{Control, CANCELLED};
 use crate::models::{
-    AppSettings, EnqueueRequest, FolderFile, FolderScan, Footage, HardwareCaps, HistoryRecord,
-    LifetimeStats, PreviewClips, ProbeResult, UpdateInfo,
+    AppSettings, EnqueueRequest, FolderFile, FolderScan, Footage, HardwareCaps, HistoryRecord, LifetimeStats,
+    PreviewClips, ProbeResult, UpdateInfo,
 };
+use crate::engine::{Control, CANCELLED};
 use crate::{mover, updater, AppState};
 
 const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv",
-    "3gp", "ogv", "mxf", "vob",
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "mxf", "vob",
 ];
 const MAX_FOLDER_DEPTH: usize = 6;
 
@@ -30,29 +29,16 @@ pub async fn get_hardware_caps(state: State<'_, AppState>) -> Result<HardwareCap
 /// Reads each path. Folders are searched for videos, and one bad file does not
 /// hold up the rest.
 #[tauri::command]
-pub async fn probe_files(
-    state: State<'_, AppState>,
-    paths: Vec<String>,
-) -> Result<Vec<ProbeResult>, String> {
-    let files = tauri::async_runtime::spawn_blocking(move || expand(paths))
-        .await
-        .map_err(|e| e.to_string())?;
+pub async fn probe_files(state: State<'_, AppState>, paths: Vec<String>) -> Result<Vec<ProbeResult>, String> {
+    let files = tauri::async_runtime::spawn_blocking(move || expand(paths)).await.map_err(|e| e.to_string())?;
     let at_once = Arc::new(Semaphore::new(4));
     let reads = files.into_iter().map(|path| {
         let (engine, at_once) = (state.engine.clone(), at_once.clone());
         async move {
             let _slot = at_once.acquire().await;
             match engine.probe(&path).await {
-                Ok(media) => ProbeResult {
-                    path,
-                    media: Some(media),
-                    error: None,
-                },
-                Err(error) => ProbeResult {
-                    path,
-                    media: None,
-                    error: Some(error),
-                },
+                Ok(media) => ProbeResult { path, media: Some(media), error: None },
+                Err(error) => ProbeResult { path, media: None, error: Some(error) },
             }
         }
     });
@@ -66,19 +52,13 @@ pub async fn scan_folder(state: State<'_, AppState>, folder: String) -> Result<F
     let watch = state.watch.clone();
     tauri::async_runtime::spawn_blocking(move || {
         std::fs::read_dir(&folder).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                format!("The folder {folder} is gone. Choose a new one with the folder button.")
-            }
+            std::io::ErrorKind::NotFound => format!("The folder {folder} is gone. Choose a new one with the folder button."),
             _ => format!("The folder {folder} could not be opened: {e}"),
         })?;
         let mut found = Vec::new();
         search(Path::new(&folder), 0, &mut found);
         found.sort();
-        Ok(watch.scan(
-            found,
-            |path, size| done.contains(&(path.to_string(), size)),
-            Instant::now(),
-        ))
+        Ok(watch.scan(found, |path, size| done.contains(&(path.to_string(), size)), Instant::now()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -86,10 +66,7 @@ pub async fn scan_folder(state: State<'_, AppState>, folder: String) -> Result<F
 
 /// These were removed or shrunk, and are not to be offered from the folder again.
 #[tauri::command]
-pub async fn set_done_with(
-    state: State<'_, AppState>,
-    files: Vec<FolderFile>,
-) -> Result<(), String> {
+pub async fn set_done_with(state: State<'_, AppState>, files: Vec<FolderFile>) -> Result<(), String> {
     let files: Vec<_> = files.into_iter().map(|f| (f.path, f.size)).collect();
     state.history.set_done_with(&files)
 }
@@ -97,16 +74,8 @@ pub async fn set_done_with(
 /// Moves a video that is not being shrunk, as it is, into the "Save to" folder,
 /// and returns its new path. The watched folder does not offer it again there.
 #[tauri::command]
-pub async fn move_to_output(
-    state: State<'_, AppState>,
-    path: String,
-    size: u64,
-) -> Result<String, String> {
-    let folder = state
-        .history
-        .get_settings()?
-        .output_dir
-        .ok_or("Choose a folder under Save to in Settings first.")?;
+pub async fn move_to_output(state: State<'_, AppState>, path: String, size: u64) -> Result<String, String> {
+    let folder = state.history.get_settings()?.output_dir.ok_or("Choose a folder under Save to in Settings first.")?;
     let history = state.history.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let moved = mover::move_into(Path::new(&path), Path::new(&folder), size, |to| {
@@ -136,22 +105,16 @@ pub fn expand(paths: Vec<String>) -> Vec<String> {
 }
 
 fn search(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
         // Links are skipped so a loop cannot trap the search.
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+        let Ok(kind) = entry.file_type() else { continue };
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
         let is_video = || {
-            path.extension().is_some_and(|e| {
-                VIDEO_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str())
-            })
+            path.extension().is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
         };
         if kind.is_dir() && depth < MAX_FOLDER_DEPTH {
             search(&path, depth + 1, found);
@@ -169,10 +132,7 @@ pub async fn get_frames(
     height: u32,
 ) -> Result<Vec<String>, String> {
     let _slot = state.pictures.acquire().await;
-    state
-        .engine
-        .frames(&media, &at, height.clamp(60, 1080))
-        .await
+    state.engine.frames(&media, &at, height.clamp(60, 1080)).await
 }
 
 /// A few moving seconds of a video, for the water to be made of.
@@ -184,10 +144,7 @@ pub async fn get_footage(
     height: u32,
 ) -> Result<Footage, String> {
     let _slot = state.pictures.acquire().await;
-    state
-        .engine
-        .footage(&media, from, height.clamp(60, 1080))
-        .await
+    state.engine.footage(&media, from, height.clamp(60, 1080)).await
 }
 
 /// `ticket` names this comparison, so that it can be called off.
@@ -209,10 +166,7 @@ pub async fn get_preview(
     let made = if control.is_cancelled() {
         Err(CANCELLED.to_string())
     } else {
-        state
-            .engine
-            .preview(&media, &options, at, &control, &report)
-            .await
+        state.engine.preview(&media, &options, at, &control, &report).await
     };
     state.previews().remove(&ticket);
     made
@@ -228,10 +182,7 @@ pub async fn cancel_preview(state: State<'_, AppState>, ticket: String) -> Resul
 
 /// Adds jobs to the queue, which starts on its own.
 #[tauri::command]
-pub async fn enqueue_jobs(
-    state: State<'_, AppState>,
-    jobs: Vec<EnqueueRequest>,
-) -> Result<(), String> {
+pub async fn enqueue_jobs(state: State<'_, AppState>, jobs: Vec<EnqueueRequest>) -> Result<(), String> {
     state.runner.enqueue(jobs);
     Ok(())
 }
@@ -270,10 +221,7 @@ pub async fn delete_original(state: State<'_, AppState>, job_id: String) -> Resu
 }
 
 #[tauri::command]
-pub async fn get_history(
-    state: State<'_, AppState>,
-    limit: Option<usize>,
-) -> Result<Vec<HistoryRecord>, String> {
+pub async fn get_history(state: State<'_, AppState>, limit: Option<usize>) -> Result<Vec<HistoryRecord>, String> {
     state.history.get_history(limit.unwrap_or(500))
 }
 
@@ -293,10 +241,7 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, Str
 }
 
 #[tauri::command]
-pub async fn save_settings(
-    state: State<'_, AppState>,
-    settings: AppSettings,
-) -> Result<(), String> {
+pub async fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
     state.history.save_settings(&settings)?;
     state.runner.set_limit(settings.concurrency);
     Ok(())
@@ -308,10 +253,7 @@ pub async fn show_file(app: AppHandle, path: String) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         use tauri_plugin_android_encoder::{AndroidEncoderExt, OpenVideoRequest};
-        app.android_encoder()
-            .open_video(OpenVideoRequest { uri: path })
-            .await
-            .map_err(|e| e.to_string())
+        app.android_encoder().open_video(OpenVideoRequest { uri: path }).await.map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -319,9 +261,7 @@ pub async fn show_file(app: AppHandle, path: String) -> Result<(), String> {
         if !Path::new(&path).exists() {
             return Err("The file is no longer there. It may have been moved or deleted.".into());
         }
-        app.opener()
-            .reveal_item_in_dir(&path)
-            .map_err(|e| format!("The folder could not be opened: {e}"))
+        app.opener().reveal_item_in_dir(&path).map_err(|e| format!("The folder could not be opened: {e}"))
     }
 }
 
@@ -337,12 +277,7 @@ pub async fn take_shared(app: AppHandle) -> Result<Vec<String>, String> {
     #[cfg(target_os = "android")]
     {
         use tauri_plugin_android_encoder::AndroidEncoderExt;
-        Ok(app
-            .android_encoder()
-            .take_shared()
-            .await
-            .map_err(|e| e.to_string())?
-            .paths)
+        Ok(app.android_encoder().take_shared().await.map_err(|e| e.to_string())?.paths)
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -354,12 +289,7 @@ pub async fn take_shared(app: AppHandle) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn check_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
-    updater::compare(
-        &updater::fetch_manifest().await?,
-        &current,
-        &updater::platform_key(),
-        can_install_updates(),
-    )
+    updater::compare(&updater::fetch_manifest().await?, &current, &updater::platform_key(), can_install_updates())
 }
 
 /// Installs the newest version and restarts into it. Refuses while videos are being shrunk.
@@ -371,32 +301,17 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Resul
     #[cfg(desktop)]
     {
         use tauri_plugin_updater::UpdaterExt;
-        let failed =
-            |e: tauri_plugin_updater::Error| format!("The update could not be installed: {e}");
-        let update = app
-            .updater()
-            .map_err(failed)?
-            .check()
-            .await
-            .map_err(failed)?;
+        let failed = |e: tauri_plugin_updater::Error| format!("The update could not be installed: {e}");
+        let update = app.updater().map_err(failed)?.check().await.map_err(failed)?;
         let update = update.ok_or("You already have the newest version")?;
-        update
-            .download_and_install(|_, _| {}, || {})
-            .await
-            .map_err(failed)?;
+        update.download_and_install(|_, _| {}, || {}).await.map_err(failed)?;
         app.restart();
     }
     #[cfg(mobile)]
     {
         use tauri::Manager;
         use tauri_plugin_android_encoder::{AndroidEncoderExt, InstallVerifiedApkRequest};
-        let key = app
-            .config()
-            .plugins
-            .0
-            .get("updater")
-            .and_then(|u| u.get("pubkey"))
-            .and_then(|k| k.as_str());
+        let key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str());
         let key = key.ok_or("This build has no release key")?.to_string();
         let manifest = updater::fetch_manifest().await?;
         let bytes = updater::download_verified(&manifest, &updater::platform_key(), &key).await?;
@@ -404,18 +319,8 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Resul
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let apk = dir.join("VidSize-update.apk");
         std::fs::write(&apk, bytes).map_err(|e| format!("The update could not be saved: {e}"))?;
-        let request = InstallVerifiedApkRequest {
-            apk_path: apk.to_string_lossy().into_owned(),
-        };
-        let answer = app
-            .android_encoder()
-            .install_verified_apk(request)
-            .await
-            .map_err(|e| e.to_string())?;
-        if answer.launched {
-            Ok(())
-        } else {
-            Err(answer.message)
-        }
+        let request = InstallVerifiedApkRequest { apk_path: apk.to_string_lossy().into_owned() };
+        let answer = app.android_encoder().install_verified_apk(request).await.map_err(|e| e.to_string())?;
+        if answer.launched { Ok(()) } else { Err(answer.message) }
     }
 }

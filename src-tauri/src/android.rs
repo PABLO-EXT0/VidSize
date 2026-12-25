@@ -5,9 +5,8 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use tauri::{ipc::Channel, AppHandle, Manager, Wry};
 use tauri_plugin_android_encoder::{
-    AndroidEncoder, AndroidEncoderExt, CancelCompressionRequest, CompressVideoRequest,
-    CompressVideoResponse, DeleteOriginalRequest, DiscardVideoRequest, ExtractFramesRequest,
-    KeepAwakeRequest, ProbeVideoRequest, PublishVideoRequest, VideoMetadata,
+    AndroidEncoder, AndroidEncoderExt, CancelCompressionRequest, CompressVideoRequest, CompressVideoResponse,
+    DeleteOriginalRequest, DiscardVideoRequest, ExtractFramesRequest, KeepAwakeRequest, ProbeVideoRequest, PublishVideoRequest, VideoMetadata,
 };
 use tokio::sync::{mpsc, OnceCell};
 use vidsize_core::{
@@ -16,11 +15,10 @@ use vidsize_core::{
     AudioMode, Codec, EncoderCaps, JobOptions, MediaInfo, Plan, Profile,
 };
 
-use crate::engine::{segment, Control, Engine, Finished, OnProgress, Stop, Task, CANCELLED};
+use crate::engine::{segment, CANCELLED, Control, Engine, Finished, OnProgress, Stop, Task};
 use crate::models::{EnqueueRequest, HardwareCaps, PreviewClips};
 
-const TOO_SMALL: &str =
-    "This clip cannot be made that small. Try a bigger size, a shorter clip or no sound.";
+const TOO_SMALL: &str = "This clip cannot be made that small. Try a bigger size, a shorter clip or no sound.";
 
 pub struct AndroidEngine {
     app: AppHandle,
@@ -31,11 +29,7 @@ pub struct AndroidEngine {
 pub fn keep_awake(app: &AppHandle, on: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = app
-            .android_encoder()
-            .keep_awake(KeepAwakeRequest { on })
-            .await
-        {
+        if let Err(e) = app.android_encoder().keep_awake(KeepAwakeRequest { on }).await {
             tracing::warn!("keep awake: {e}");
         }
     });
@@ -67,10 +61,7 @@ impl AndroidEngine {
         if let Ok(cache) = app.path().app_cache_dir() {
             let _ = std::fs::remove_dir_all(cache.join("encode"));
         }
-        Self {
-            app,
-            caps: OnceCell::new(),
-        }
+        Self { app, caps: OnceCell::new() }
     }
 
     fn plugin(&self) -> &AndroidEncoder<Wry> {
@@ -78,28 +69,15 @@ impl AndroidEngine {
     }
 
     fn scratch(&self) -> Result<Scratch, String> {
-        let dir = self
-            .app
-            .path()
-            .app_cache_dir()
-            .map_err(|e| e.to_string())?
-            .join("encode");
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("VidSize could not make a working folder: {e}"))?;
+        let dir = self.app.path().app_cache_dir().map_err(|e| e.to_string())?.join("encode");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("VidSize could not make a working folder: {e}"))?;
         Ok(Scratch(dir.join(format!("{}.mp4", uuid::Uuid::new_v4()))))
     }
 
     async fn detect(&self) -> Result<HardwareCaps, String> {
-        let found = self
-            .plugin()
-            .get_supported_encoders()
-            .await
-            .map_err(|e| e.to_string())?;
+        let found = self.plugin().get_supported_encoders().await.map_err(|e| e.to_string())?;
         let has = |mime: &str, hardware_only: bool| {
-            found
-                .encoders
-                .iter()
-                .any(|e| e.mime_type == mime && (e.is_hardware || !hardware_only))
+            found.encoders.iter().any(|e| e.mime_type == mime && (e.is_hardware || !hardware_only))
         };
         // Most phones have no AV1 video chip, so Android's own processor encoder
         // (the "libaom" entry) stands in. It is slow, and the plan says so.
@@ -118,19 +96,12 @@ impl AndroidEngine {
             ffprobe_path: None,
             platform: "android".into(),
             can_pause: false,
-            encoding: EncoderCaps {
-                encoders,
-                vaapi_device: None,
-                can_tonemap: found.can_tonemap,
-            },
+            encoding: EncoderCaps { encoders, vaapi_device: None, can_tonemap: found.can_tonemap },
         })
     }
 
     async fn metadata(&self, path: &str) -> Result<VideoMetadata, String> {
-        self.plugin()
-            .probe_video(ProbeVideoRequest { path: path.into() })
-            .await
-            .map_err(|e| e.to_string())
+        self.plugin().probe_video(ProbeVideoRequest { path: path.into() }).await.map_err(|e| e.to_string())
     }
 
     async fn probe_file(&self, path: &str) -> Result<MediaInfo, String> {
@@ -160,12 +131,7 @@ impl AndroidEngine {
     }
 
     async fn pictures(&self, request: ExtractFramesRequest) -> Result<Vec<String>, String> {
-        Ok(self
-            .plugin()
-            .extract_frames(request)
-            .await
-            .map_err(|e| e.to_string())?
-            .frames)
+        Ok(self.plugin().extract_frames(request).await.map_err(|e| e.to_string())?.frames)
     }
 
     /// One encode into `request.output_path`, reporting progress and stopping on cancel.
@@ -222,9 +188,7 @@ impl AndroidEngine {
         let caps = self.caps().await.encoding;
         let the_plan = plan(media, options, &caps);
         if caps.pick(options.codec).is_none() {
-            return Err(fail(
-                "This phone cannot make that kind of video. Try another codec.",
-            ));
+            return Err(fail("This phone cannot make that kind of video. Try another codec."));
         }
         if let Err(e) = self.metadata(&media.path).await {
             // A lost permission says so; anything else means the file has gone.
@@ -248,9 +212,7 @@ impl AndroidEngine {
             let request = request(media, options, &the_plan, &caps, bps, output.path());
             let encoded = self.compress(request, control, on_progress).await?;
             let size = encoded.size_bytes;
-            let Some(limit) = limit.filter(|limit| size > *limit) else {
-                break encoded;
-            };
+            let Some(limit) = limit.filter(|limit| size > *limit) else { break encoded };
             let sound = the_plan.audio_bps as f64 * the_plan.duration_sec / 8.0;
             let ratio = (limit as f64 - sound).max(1.0) / (size as f64 - sound).max(1.0);
             let lower = (bps as f64 * ratio * 0.97) as u64;
@@ -262,13 +224,12 @@ impl AndroidEngine {
             attempt += 1;
         };
 
-        let made = self.metadata(&output.path()).await.map_err(|_| {
-            fail("The new file did not open, so it was thrown away. The original is untouched.")
-        })?;
+        let made = self
+            .metadata(&output.path())
+            .await
+            .map_err(|_| fail("The new file did not open, so it was thrown away. The original is untouched."))?;
         // A second of slack, but never more than a fifth of a very short clip.
-        let slack = (the_plan.duration_sec * 0.02)
-            .max(1.0)
-            .min(the_plan.duration_sec * 0.2);
+        let slack = (the_plan.duration_sec * 0.02).max(1.0).min(the_plan.duration_sec * 0.2);
         if made.duration_sec < the_plan.duration_sec - slack {
             return Err(fail(&format!(
                 "The file is damaged {} in, so nothing was saved. The original is untouched.",
@@ -282,22 +243,11 @@ impl AndroidEngine {
             return Err(Stop::Cancelled);
         }
 
-        let publish = PublishVideoRequest {
-            path: output.path(),
-            display_name: output_file_name(media, options),
-        };
-        let saved = self
-            .plugin()
-            .publish_video(publish)
-            .await
-            .map_err(|e| Stop::Failed(e.to_string()))?;
+        let publish = PublishVideoRequest { path: output.path(), display_name: output_file_name(media, options) };
+        let saved = self.plugin().publish_video(publish).await.map_err(|e| Stop::Failed(e.to_string()))?;
         // A cancel that came while the file was being copied still leaves nothing.
         if control.is_cancelled() {
-            if let Err(e) = self
-                .plugin()
-                .discard_video(DiscardVideoRequest { uri: saved.uri })
-                .await
-            {
+            if let Err(e) = self.plugin().discard_video(DiscardVideoRequest { uri: saved.uri }).await {
                 tracing::warn!("discard: {e}");
             }
             return Err(Stop::Cancelled);
@@ -309,9 +259,7 @@ impl AndroidEngine {
                 "h264" => "H.264",
                 other => other,
             };
-            Some(format!(
-                "This phone could not make the codec you chose for this one, so it used {name}."
-            ))
+            Some(format!("This phone could not make the codec you chose for this one, so it used {name}."))
         } else if media.is_hdr && !made.is_hdr && options.codec != Codec::H264 {
             Some("This phone could not keep HDR, so the colours are standard.".to_string())
         } else {
@@ -354,30 +302,17 @@ impl AndroidEngine {
         let (start, length) = segment(&the_plan, at);
 
         let sample = self.scratch()?;
-        let mut moment = request(
-            media,
-            options,
-            &the_plan,
-            &caps,
-            the_plan.video_bps,
-            sample.path(),
-        );
+        let mut moment = request(media, options, &the_plan, &caps, the_plan.video_bps, sample.path());
         moment.start_sec = Some(start);
         moment.end_sec = Some(start + length);
         moment.audio = "mute".into();
         let shrinking = |done: f64, speed: Option<f64>| on_progress(done * 0.6, speed);
-        self.compress(moment, control, &shrinking)
-            .await
-            .map_err(said)?;
+        self.compress(moment, control, &shrinking).await.map_err(said)?;
 
         // Both sides are shown at the same size, so shrinking to 1080p is visible.
         // The height is worked out once: the shrunken copy could round differently.
         let width = (media.width.min(960) / 2 * 2).max(2);
-        let height =
-            ((f64::from(width) * f64::from(media.height) / f64::from(media.width.max(1)) / 2.0)
-                .round() as u32
-                * 2)
-            .max(2);
+        let height = ((f64::from(width) * f64::from(media.height) / f64::from(media.width.max(1)) / 2.0).round() as u32 * 2).max(2);
         let shots = |path: String, at_sec: Vec<f64>| ExtractFramesRequest {
             path,
             at_sec,
@@ -386,10 +321,7 @@ impl AndroidEngine {
             max_height: None,
         };
         // The last moment of a file has no frame of its own.
-        let times: Vec<f64> = (0..)
-            .map(|i| f64::from(i) / FPS)
-            .take_while(|t| *t < length - 0.05)
-            .collect();
+        let times: Vec<f64> = (0..).map(|i| f64::from(i) / FPS).take_while(|t| *t < length - 0.05).collect();
         let (mut before, mut after) = (Vec::new(), Vec::new());
         for batch in times.chunks(BATCH) {
             if control.is_cancelled() {
@@ -410,11 +342,7 @@ impl AndroidEngine {
         }
         before.truncate(count);
         after.truncate(count);
-        Ok(PreviewClips {
-            fps: FPS,
-            before,
-            after,
-        })
+        Ok(PreviewClips { fps: FPS, before, after })
     }
 }
 
@@ -426,10 +354,7 @@ impl Engine for AndroidEngine {
                 // Not remembered, so the next question tries again.
                 Err(e) => {
                     tracing::error!("encoders: {e}");
-                    HardwareCaps {
-                        platform: "android".into(),
-                        ..Default::default()
-                    }
+                    HardwareCaps { platform: "android".into(), ..Default::default() }
                 }
             }
         })
@@ -439,21 +364,10 @@ impl Engine for AndroidEngine {
         Box::pin(self.probe_file(path))
     }
 
-    fn frames<'a>(
-        &'a self,
-        media: &'a MediaInfo,
-        at: &'a [f64],
-        height: u32,
-    ) -> Task<'a, Result<Vec<String>, String>> {
+    fn frames<'a>(&'a self, media: &'a MediaInfo, at: &'a [f64], height: u32) -> Task<'a, Result<Vec<String>, String>> {
         let last = (media.duration_sec - 0.2).max(0.0);
         let at = at.iter().map(|t| t.clamp(0.0, last)).collect();
-        let request = ExtractFramesRequest {
-            path: media.path.clone(),
-            at_sec: at,
-            width: None,
-            height: None,
-            max_height: Some(height),
-        };
+        let request = ExtractFramesRequest { path: media.path.clone(), at_sec: at, width: None, height: None, max_height: Some(height) };
         Box::pin(self.pictures(request))
     }
 
@@ -468,30 +382,14 @@ impl Engine for AndroidEngine {
         Box::pin(self.make_preview(media, options, at, control, on_progress))
     }
 
-    fn encode<'a>(
-        &'a self,
-        job: &'a EnqueueRequest,
-        control: &'a Control,
-        on_progress: OnProgress<'a>,
-    ) -> Task<'a, Result<Finished, Stop>> {
+    fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>> {
         Box::pin(self.encode_job(job, control, on_progress))
     }
 
-    fn remove_original<'a>(
-        &'a self,
-        path: &'a str,
-        size_bytes: u64,
-    ) -> Task<'a, Result<bool, String>> {
+    fn remove_original<'a>(&'a self, path: &'a str, size_bytes: u64) -> Task<'a, Result<bool, String>> {
         Box::pin(async move {
-            let request = DeleteOriginalRequest {
-                uri: path.into(),
-                size_bytes,
-            };
-            let answer = self
-                .plugin()
-                .delete_original(request)
-                .await
-                .map_err(|e| e.to_string())?;
+            let request = DeleteOriginalRequest { uri: path.into(), size_bytes };
+            let answer = self.plugin().delete_original(request).await.map_err(|e| e.to_string())?;
             Ok(answer.deleted)
         })
     }
@@ -535,9 +433,7 @@ fn audio(media: &MediaInfo, mode: AudioMode, planned_bps: u64) -> &'static str {
         return "mute";
     }
     let too_big = mode == AudioMode::Compress
-        && media
-            .audio_bitrate_bps
-            .is_none_or(|source| source as f64 > planned_bps as f64 * 1.05);
+        && media.audio_bitrate_bps.is_none_or(|source| source as f64 > planned_bps as f64 * 1.05);
     if too_big || !can_copy_audio(media.audio_codec.as_deref()) {
         "aac"
     } else {

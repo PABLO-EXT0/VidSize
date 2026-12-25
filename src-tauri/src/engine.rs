@@ -10,7 +10,7 @@ use tokio::sync::watch;
 
 use crate::models::{EnqueueRequest, Footage, HardwareCaps, PreviewClips};
 use crate::process;
-use vidsize_core::{JobOptions, MediaInfo, Plan};
+use vidsize_core::{Plan, JobOptions, MediaInfo};
 
 pub type Task<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -40,10 +40,7 @@ pub const CANCELLED: &str = "Cancelled";
 /// inside what is kept. A shorter video is played whole.
 pub fn segment(plan: &Plan, at: f64) -> (f64, f64) {
     let length = PREVIEW_SEC.min(plan.duration_sec);
-    let start = (at - length / 2.0).clamp(
-        plan.start_sec,
-        plan.start_sec + (plan.duration_sec - length).max(0.0),
-    );
+    let start = (at - length / 2.0).clamp(plan.start_sec, plan.start_sec + (plan.duration_sec - length).max(0.0));
     (start, length)
 }
 
@@ -51,32 +48,17 @@ pub trait Engine: Send + Sync + 'static {
     fn caps(&self) -> Task<'_, HardwareCaps>;
     fn probe<'a>(&'a self, path: &'a str) -> Task<'a, Result<MediaInfo, String>>;
     /// Pictures at the given seconds, as data URLs no taller than `height`.
-    fn frames<'a>(
-        &'a self,
-        media: &'a MediaInfo,
-        at: &'a [f64],
-        height: u32,
-    ) -> Task<'a, Result<Vec<String>, String>>;
+    fn frames<'a>(&'a self, media: &'a MediaInfo, at: &'a [f64], height: u32) -> Task<'a, Result<Vec<String>, String>>;
     /// A few moving seconds from `from`, no taller than `height`. One by one
     /// unless the engine knows a quicker way, so fewer of them.
-    fn footage<'a>(
-        &'a self,
-        media: &'a MediaInfo,
-        from: f64,
-        height: u32,
-    ) -> Task<'a, Result<Footage, String>> {
+    fn footage<'a>(&'a self, media: &'a MediaInfo, from: f64, height: u32) -> Task<'a, Result<Footage, String>> {
         const FPS: f64 = 10.0;
         const COUNT: usize = 24;
         Box::pin(async move {
             let start = from.min(media.duration_sec - COUNT as f64 / FPS).max(0.0);
-            let at: Vec<f64> = (0..COUNT)
-                .map(|i| start + i as f64 / FPS)
-                .take_while(|t| *t < media.duration_sec)
-                .collect();
-            Ok(Footage {
-                fps: FPS,
-                frames: self.frames(media, &at, height).await?,
-            })
+            let at: Vec<f64> =
+                (0..COUNT).map(|i| start + i as f64 / FPS).take_while(|t| *t < media.duration_sec).collect();
+            Ok(Footage { fps: FPS, frames: self.frames(media, &at, height).await? })
         })
     }
     /// A few seconds around `at`, shrunk for real, beside the same seconds of the original.
@@ -89,28 +71,17 @@ pub trait Engine: Send + Sync + 'static {
         on_progress: OnProgress<'a>,
     ) -> Task<'a, Result<PreviewClips, String>>;
     /// `on_progress` takes a fraction from 0 to 1 and the speed, if known.
-    fn encode<'a>(
-        &'a self,
-        job: &'a EnqueueRequest,
-        control: &'a Control,
-        on_progress: OnProgress<'a>,
-    ) -> Task<'a, Result<Finished, Stop>>;
+    fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>>;
     /// Deletes a video the person has asked to be rid of, if it is still the size
     /// it was. False means they changed their mind when the system asked.
-    fn remove_original<'a>(
-        &'a self,
-        path: &'a str,
-        size_bytes: u64,
-    ) -> Task<'a, Result<bool, String>> {
+    fn remove_original<'a>(&'a self, path: &'a str, size_bytes: u64) -> Task<'a, Result<bool, String>> {
         Box::pin(async move {
-            let now = std::fs::metadata(path).map_err(|_| {
-                "The original is no longer there. It may have been moved or deleted.".to_string()
-            })?;
+            let now = std::fs::metadata(path)
+                .map_err(|_| "The original is no longer there. It may have been moved or deleted.".to_string())?;
             if now.len() != size_bytes {
                 return Err("The original has changed since it was shrunk, so it was kept.".into());
             }
-            std::fs::remove_file(path)
-                .map_err(|e| format!("The original could not be deleted: {e}"))?;
+            std::fs::remove_file(path).map_err(|e| format!("The original could not be deleted: {e}"))?;
             Ok(true)
         })
     }
@@ -133,12 +104,7 @@ impl Default for Control {
     fn default() -> Self {
         Self {
             cancel: watch::channel(false).0,
-            state: Mutex::new(ControlState {
-                pid: None,
-                paused: false,
-                running_since: None,
-                ran_for: Duration::ZERO,
-            }),
+            state: Mutex::new(ControlState { pid: None, paused: false, running_since: None, ran_for: Duration::ZERO }),
         }
     }
 }

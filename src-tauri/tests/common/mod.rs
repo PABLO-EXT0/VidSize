@@ -25,22 +25,12 @@ pub fn ffprobe_path() -> String {
 /// One engine for the whole test program, so encoders are only tested once.
 pub fn engine() -> Arc<FfmpegEngine> {
     static ENGINE: OnceLock<Arc<FfmpegEngine>> = OnceLock::new();
-    ENGINE
-        .get_or_init(|| Arc::new(FfmpegEngine::default()))
-        .clone()
+    ENGINE.get_or_init(|| Arc::new(FfmpegEngine::default())).clone()
 }
 
 pub fn ffmpeg(args: &[&str]) -> Vec<u8> {
-    let out = Command::new(ffmpeg_path())
-        .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "ffmpeg {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new(ffmpeg_path()).args(["-hide_banner", "-nostdin", "-v", "error", "-y"]).args(args).output().unwrap();
+    assert!(out.status.success(), "ffmpeg {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     out.stdout
 }
 
@@ -54,26 +44,8 @@ pub fn clip(dir: &Path, name: &str, size: &str, seconds: u32) -> PathBuf {
     let video = format!("testsrc2=s={size}:r=30:d={seconds},noise=alls=12:allf=t");
     let sound = format!("sine=frequency=440:d={seconds}");
     ffmpeg(&[
-        "-f",
-        "lavfi",
-        "-i",
-        &video,
-        "-f",
-        "lavfi",
-        "-i",
-        &sound,
-        "-pix_fmt",
-        "yuv420p",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-crf",
-        "20",
-        "-c:a",
-        "aac",
-        "-shortest",
-        text(&path),
+        "-f", "lavfi", "-i", &video, "-f", "lavfi", "-i", &sound, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset",
+        "ultrafast", "-crf", "20", "-c:a", "aac", "-shortest", text(&path),
     ]);
     path
 }
@@ -81,15 +53,7 @@ pub fn clip(dir: &Path, name: &str, size: &str, seconds: u32) -> PathBuf {
 /// Everything ffprobe says about a file.
 pub fn probe_json(path: &str) -> serde_json::Value {
     let out = Command::new(ffprobe_path())
-        .args([
-            "-v",
-            "error",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-            path,
-        ])
+        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
         .output()
         .unwrap();
     assert!(out.status.success(), "ffprobe could not open {path}");
@@ -97,57 +61,32 @@ pub fn probe_json(path: &str) -> serde_json::Value {
 }
 
 pub fn stream(info: &serde_json::Value, kind: &str) -> Option<serde_json::Value> {
-    info["streams"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["codec_type"] == kind)
-        .cloned()
+    info["streams"].as_array().unwrap().iter().find(|s| s["codec_type"] == kind).cloned()
 }
 
 pub fn duration(path: &str) -> f64 {
-    probe_json(path)["format"]["duration"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap()
+    probe_json(path)["format"]["duration"].as_str().unwrap().parse().unwrap()
 }
 
 /// Decodes the whole file, so a broken one cannot pass.
 pub fn assert_plays(path: &str) {
-    let out = Command::new(ffmpeg_path())
-        .args(["-v", "error", "-nostdin", "-i", path, "-f", "null", "-"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success() && out.stderr.is_empty(),
-        "{path}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new(ffmpeg_path()).args(["-v", "error", "-nostdin", "-i", path, "-f", "null", "-"]).output().unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 pub fn names(dir: &Path) -> Vec<String> {
-    let mut list: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut list: Vec<String> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     list.sort();
     list
 }
 
 pub fn options(codec: Codec) -> JobOptions {
-    JobOptions {
-        codec,
-        ..Default::default()
-    }
+    JobOptions { codec, ..Default::default() }
 }
 
 pub fn exact(codec: Codec, mb: f64) -> JobOptions {
-    JobOptions {
-        profile: Profile::Custom,
-        custom_target_mb: Some(mb),
-        ..options(codec)
-    }
+    JobOptions { profile: Profile::Custom, custom_target_mb: Some(mb), ..options(codec) }
 }
 
 pub async fn media(path: &Path) -> MediaInfo {
@@ -155,11 +94,7 @@ pub async fn media(path: &Path) -> MediaInfo {
 }
 
 pub async fn job(id: &str, path: &Path, options: JobOptions) -> EnqueueRequest {
-    EnqueueRequest {
-        id: id.into(),
-        media: media(path).await,
-        options,
-    }
+    EnqueueRequest { id: id.into(), media: media(path).await, options }
 }
 
 #[derive(Default)]
@@ -172,13 +107,7 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn history_of(&self, id: &str) -> Vec<JobStatus> {
-        self.statuses
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| e.job_id == id)
-            .map(|e| e.status)
-            .collect()
+        self.statuses.lock().unwrap().iter().filter(|e| e.job_id == id).map(|e| e.status).collect()
     }
 
     pub fn ended(&self, id: &str) -> Option<JobStatusEvent> {
@@ -208,11 +137,7 @@ impl Events for Shared {
         self.0.progress.lock().unwrap().push(event);
     }
     fn all_done(&self, finished: usize, failed: usize, saved_bytes: i64) {
-        self.0
-            .all_done
-            .lock()
-            .unwrap()
-            .push((finished, failed, saved_bytes));
+        self.0.all_done.lock().unwrap().push((finished, failed, saved_bytes));
     }
     fn busy(&self, busy: bool) {
         self.0.busy.lock().unwrap().push(busy);
@@ -230,18 +155,8 @@ pub fn bench_with(engine: Arc<dyn Engine>, limit: usize) -> Bench {
     let data = tempfile::tempdir().unwrap();
     let history = HistoryDb::open(data.path()).unwrap();
     let seen = Arc::new(Recorder::default());
-    let runner = Runner::new(
-        engine,
-        Arc::new(Shared(seen.clone())),
-        history.clone(),
-        limit,
-    );
-    Bench {
-        runner,
-        seen,
-        history,
-        _data: data,
-    }
+    let runner = Runner::new(engine, Arc::new(Shared(seen.clone())), history.clone(), limit);
+    Bench { runner, seen, history, _data: data }
 }
 
 pub fn bench(limit: usize) -> Bench {

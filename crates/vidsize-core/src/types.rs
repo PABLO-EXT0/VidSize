@@ -81,31 +81,9 @@ impl Codec {
     /// Encoders for this codec, best first. The last entry runs on the processor.
     pub fn encoders(self) -> &'static [&'static str] {
         match self {
-            Self::Hevc => &[
-                "hevc_mediacodec",
-                "hevc_nvenc",
-                "hevc_qsv",
-                "hevc_amf",
-                "hevc_vaapi",
-                "libx265",
-            ],
-            Self::H264 => &[
-                "h264_mediacodec",
-                "h264_nvenc",
-                "h264_qsv",
-                "h264_amf",
-                "h264_vaapi",
-                "libx264",
-            ],
-            Self::Av1 => &[
-                "av1_mediacodec",
-                "av1_nvenc",
-                "av1_qsv",
-                "av1_amf",
-                "av1_vaapi",
-                "libsvtav1",
-                "libaom-av1",
-            ],
+            Self::Hevc => &["hevc_mediacodec", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_vaapi", "libx265"],
+            Self::H264 => &["h264_mediacodec", "h264_nvenc", "h264_qsv", "h264_amf", "h264_vaapi", "libx264"],
+            Self::Av1 => &["av1_mediacodec", "av1_nvenc", "av1_qsv", "av1_amf", "av1_vaapi", "libsvtav1", "libaom-av1"],
         }
     }
 }

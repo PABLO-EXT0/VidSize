@@ -5,7 +5,11 @@ use crate::CoreError;
 
 /// Parses the JSON output produced by:
 /// `ffprobe -v quiet -print_format json -show_format -show_streams <path>`
-pub fn parse_ffprobe_json(json: &str, path: &str, size_bytes: u64) -> Result<MediaInfo, CoreError> {
+pub fn parse_ffprobe_json(
+    json: &str,
+    path: &str,
+    size_bytes: u64,
+) -> Result<MediaInfo, CoreError> {
     let root: Value = serde_json::from_str(json)?;
 
     let streams = root
@@ -20,8 +24,14 @@ pub fn parse_ffprobe_json(json: &str, path: &str, size_bytes: u64) -> Result<Med
 
     let format = root.get("format");
 
-    let coded_width = video_stream.get("width").and_then(parse_u64).unwrap_or(0) as u32;
-    let coded_height = video_stream.get("height").and_then(parse_u64).unwrap_or(0) as u32;
+    let coded_width = video_stream
+        .get("width")
+        .and_then(parse_u64)
+        .unwrap_or(0) as u32;
+    let coded_height = video_stream
+        .get("height")
+        .and_then(parse_u64)
+        .unwrap_or(0) as u32;
     // Phones store upright video sideways with a note to turn it.
     let (width, height) = if is_sideways(video_stream) {
         (coded_height, coded_width)
@@ -148,10 +158,7 @@ fn is_sideways(stream: &Value) -> bool {
     let from_matrix = stream
         .get("side_data_list")
         .and_then(Value::as_array)
-        .and_then(|list| {
-            list.iter()
-                .find_map(|d| d.get("rotation").and_then(parse_f64))
-        });
+        .and_then(|list| list.iter().find_map(|d| d.get("rotation").and_then(parse_f64)));
     let from_tag = stream
         .get("tags")
         .and_then(|t| t.get("rotate"))
@@ -162,11 +169,9 @@ fn is_sideways(stream: &Value) -> bool {
 }
 
 fn is_high_depth(pix_fmt: &str) -> bool {
-    [
-        "10le", "10be", "12le", "12be", "p010", "p012", "p210", "p016",
-    ]
-    .iter()
-    .any(|depth| pix_fmt.contains(depth))
+    ["10le", "10be", "12le", "12be", "p010", "p012", "p210", "p016"]
+        .iter()
+        .any(|depth| pix_fmt.contains(depth))
 }
 
 fn parse_fps(v: &Value) -> Option<f64> {
@@ -208,7 +213,10 @@ fn parse_u64(v: &Value) -> Option<u64> {
 }
 
 pub(crate) fn extract_file_name(path: &str) -> String {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_string()
 }
 
 #[cfg(test)]
@@ -367,9 +375,6 @@ mod tests {
             {"codec_type":"audio","codec_name":"mp3"},
             {"codec_type":"video","codec_name":"mjpeg","width":500,"height":500,"disposition":{"attached_pic":1}}
         ],"format":{"duration":"200"}}"#;
-        assert!(matches!(
-            parse_ffprobe_json(json, "song.mp3", 1),
-            Err(CoreError::NoVideoStream)
-        ));
+        assert!(matches!(parse_ffprobe_json(json, "song.mp3", 1), Err(CoreError::NoVideoStream)));
     }
 }

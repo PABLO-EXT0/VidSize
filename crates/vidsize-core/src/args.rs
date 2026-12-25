@@ -49,18 +49,7 @@ pub fn build_passes(
         push(&mut last, &["-x265-params", "log-level=error"]);
     }
     last.extend(audio_args(media, options, plan));
-    push(
-        &mut last,
-        &[
-            "-map_metadata",
-            "0",
-            "-movflags",
-            "+faststart",
-            "-f",
-            "mp4",
-            output,
-        ],
-    );
+    push(&mut last, &["-map_metadata", "0", "-movflags", "+faststart", "-f", "mp4", output]);
     passes.push(last);
     passes
 }
@@ -71,50 +60,14 @@ fn push(args: &mut Vec<String>, more: &[&str]) {
 
 fn input_args(media: &MediaInfo, plan: &Plan, caps: &EncoderCaps, encoder: &str) -> Vec<String> {
     let mut args = Vec::new();
-    push(
-        &mut args,
-        &[
-            "-hide_banner",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-nostats",
-            "-progress",
-            "pipe:1",
-            "-y",
-        ],
-    );
+    push(&mut args, &["-hide_banner", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y"]);
     if encoder.ends_with("_vaapi") {
-        push(
-            &mut args,
-            &[
-                "-vaapi_device",
-                caps.vaapi_device
-                    .as_deref()
-                    .unwrap_or("/dev/dri/renderD128"),
-            ],
-        );
+        push(&mut args, &["-vaapi_device", caps.vaapi_device.as_deref().unwrap_or("/dev/dri/renderD128")]);
     }
     if plan.is_trimmed {
-        push(
-            &mut args,
-            &[
-                "-ss",
-                &format!("{:.3}", plan.start_sec),
-                "-t",
-                &format!("{:.3}", plan.duration_sec),
-            ],
-        );
+        push(&mut args, &["-ss", &format!("{:.3}", plan.start_sec), "-t", &format!("{:.3}", plan.duration_sec)]);
     }
-    push(
-        &mut args,
-        &[
-            "-i",
-            &media.path,
-            "-map",
-            &format!("0:{}", media.video_stream),
-        ],
-    );
+    push(&mut args, &["-i", &media.path, "-map", &format!("0:{}", media.video_stream)]);
     args
 }
 
@@ -137,10 +90,7 @@ fn video_args(
         filters.push(TONEMAP.to_string());
     }
     if (plan.target_width, plan.target_height) != (media.width, media.height) {
-        filters.push(format!(
-            "scale={}:{}:flags=lanczos,setsar=1",
-            plan.target_width, plan.target_height
-        ));
+        filters.push(format!("scale={}:{}:flags=lanczos,setsar=1", plan.target_width, plan.target_height));
     }
     let hardware_surface = !is_software(encoder);
     let format = match (ten_bit, hardware_surface) {
@@ -162,36 +112,14 @@ fn video_args(
     match encoder {
         "libsvtav1" => push(&mut args, &["-preset", "7"]),
         "libx264" | "libx265" => {
-            push(
-                &mut args,
-                &["-preset", "medium", "-maxrate", &peak, "-bufsize", &buffer],
-            );
+            push(&mut args, &["-preset", "medium", "-maxrate", &peak, "-bufsize", &buffer]);
         }
         e if e.ends_with("_nvenc") => push(
             &mut args,
-            &[
-                "-preset",
-                "p5",
-                "-tune",
-                "hq",
-                "-rc",
-                "vbr",
-                "-multipass",
-                "fullres",
-                "-maxrate",
-                &peak,
-                "-bufsize",
-                &buffer,
-            ],
+            &["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-multipass", "fullres", "-maxrate", &peak, "-bufsize", &buffer],
         ),
         e if e.ends_with("_amf") => {
-            push(
-                &mut args,
-                &[
-                    "-quality", "quality", "-rc", "vbr_peak", "-maxrate", &peak, "-bufsize",
-                    &buffer,
-                ],
-            );
+            push(&mut args, &["-quality", "quality", "-rc", "vbr_peak", "-maxrate", &peak, "-bufsize", &buffer]);
         }
         _ => push(&mut args, &["-maxrate", &peak, "-bufsize", &buffer]),
     }
@@ -205,18 +133,9 @@ fn video_args(
 fn pass_args(encoder: &str, pass: u8) -> Vec<String> {
     let mut args = Vec::new();
     if encoder == "libx265" {
-        push(
-            &mut args,
-            &[
-                "-x265-params",
-                &format!("log-level=error:pass={pass}:stats={PASS_LOG}.x265"),
-            ],
-        );
+        push(&mut args, &["-x265-params", &format!("log-level=error:pass={pass}:stats={PASS_LOG}.x265")]);
     } else {
-        push(
-            &mut args,
-            &["-pass", &pass.to_string(), "-passlogfile", PASS_LOG],
-        );
+        push(&mut args, &["-pass", &pass.to_string(), "-passlogfile", PASS_LOG]);
     }
     args
 }
@@ -231,15 +150,7 @@ fn audio_args(media: &MediaInfo, options: &JobOptions, plan: &Plan) -> Vec<Strin
     if options.audio_mode == AudioMode::Keep && can_copy_audio(media.audio_codec.as_deref()) {
         push(&mut args, &["-c:a", "copy"]);
     } else {
-        push(
-            &mut args,
-            &[
-                "-c:a",
-                "aac",
-                "-b:a",
-                &plan.audio_bps.max(32_000).to_string(),
-            ],
-        );
+        push(&mut args, &["-c:a", "aac", "-b:a", &plan.audio_bps.max(32_000).to_string()]);
         if media.audio_channels > 2 {
             push(&mut args, &["-ac", "2"]);
         }
