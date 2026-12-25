@@ -283,7 +283,10 @@ function Wish(props: { v: View; open: Open | null; setOpen: (open: Open | null) 
     <>
       <p id="wish">
         Make it {word("size", bytes(v.target))} in {word("codec", CODECS[options.codec].name)},{" "}
-        <span>{word("sound", media.has_audio ? SOUNDS[options.audio_mode] : "no sound in it", !media.has_audio)},</span>{" "}
+        <span>{word("sound", media.has_audio
+            ? // Sound that is light already is copied, and the sentence says so.
+              SOUNDS[options.audio_mode === "compress" && v.plan.audio_bps >= (media.audio_bitrate_bps ?? 0) ? "keep" : options.audio_mode]
+            : "no sound in it", !media.has_audio)},</span>{" "}
         <span>
           <Word disabled={media.duration_sec < 1.5} onClick={props.onTrim}>
             {kept(v)}

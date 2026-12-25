@@ -5,6 +5,8 @@ use tauri::{
 };
 
 use crate::models::{
+    AudioClipRequest,
+    AudioClipResponse,
     CancelCompressionRequest,
     CompressVideoRequest,
     CompressVideoResponse,
@@ -49,6 +51,10 @@ impl<R: Runtime> AndroidEncoder<R> {
 
     pub async fn probe_video(&self, payload: ProbeVideoRequest) -> Result<VideoMetadata> {
         Ok(self.0.run_mobile_plugin_async("probeVideo", payload).await?)
+    }
+
+    pub async fn audio_clip(&self, payload: AudioClipRequest) -> Result<AudioClipResponse> {
+        Ok(self.0.run_mobile_plugin_async("audioClip", payload).await?)
     }
 
     pub async fn extract_frames(&self, payload: ExtractFramesRequest) -> Result<ExtractFramesResponse> {

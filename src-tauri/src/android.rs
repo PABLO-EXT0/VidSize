@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use tauri::{ipc::Channel, AppHandle, Manager, Wry};
 use tauri_plugin_android_encoder::{
+    AudioClipRequest,
     AndroidEncoder, AndroidEncoderExt, CancelCompressionRequest, CompressVideoRequest, CompressVideoResponse,
     DeleteOriginalRequest, DiscardVideoRequest, ExtractFramesRequest, KeepAwakeRequest, ProbeVideoRequest, PublishVideoRequest, VideoMetadata,
 };
 use tokio::sync::{mpsc, OnceCell};
 use vidsize_core::{
     output_file_name,
-    plan::{can_copy_audio, plan, MB},
+    plan::{can_copy_audio, copies_audio, plan, MB},
     AudioMode, Codec, EncoderCaps, JobOptions, MediaInfo, Plan, Profile,
 };
 
@@ -305,8 +306,7 @@ impl AndroidEngine {
         let mut moment = request(media, options, &the_plan, &caps, the_plan.video_bps, sample.path());
         moment.start_sec = Some(start);
         moment.end_sec = Some(start + length);
-        moment.audio = "mute".into();
-        let shrinking = |done: f64, speed: Option<f64>| on_progress(done * 0.6, speed);
+                let shrinking = |done: f64, speed: Option<f64>| on_progress(done * 0.6, speed);
         self.compress(moment, control, &shrinking).await.map_err(said)?;
 
         // Both sides are shown at the same size, so shrinking to 1080p is visible.
@@ -342,7 +342,19 @@ impl AndroidEngine {
         }
         before.truncate(count);
         after.truncate(count);
-        Ok(PreviewClips { fps: FPS, before, after })
+        // A side whose sound cannot be copied out is left silent; the picture is still shown.
+        let sound = |path: String, start_sec: f64| async move {
+            let request = AudioClipRequest { path, start_sec, end_sec: start_sec + length };
+            self.plugin().audio_clip(request).await.ok().and_then(|clip| clip.data)
+        };
+        let (mut sound_before, mut sound_after) = (None, None);
+        if media.has_audio {
+            sound_before = sound(media.path.clone(), start).await;
+            if options.audio_mode != AudioMode::Mute {
+                sound_after = sound(sample.path(), 0.0).await;
+            }
+        }
+        Ok(PreviewClips { fps: FPS, before, after, sound_before, sound_after })
     }
 }
 
@@ -432,8 +444,10 @@ fn audio(media: &MediaInfo, mode: AudioMode, planned_bps: u64) -> &'static str {
     if !media.has_audio || mode == AudioMode::Mute {
         return "mute";
     }
+    // The phone encodes AAC at about 128 kbps, so sound under that is not worth doing again.
     let too_big = mode == AudioMode::Compress
-        && media.audio_bitrate_bps.is_none_or(|source| source as f64 > planned_bps as f64 * 1.05);
+        && !copies_audio(media, mode)
+        && media.audio_bitrate_bps.is_some_and(|source| source as f64 > planned_bps.max(128_000) as f64 * 1.05);
     if too_big || !can_copy_audio(media.audio_codec.as_deref()) {
         "aac"
     } else {

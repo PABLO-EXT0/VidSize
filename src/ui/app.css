@@ -1281,6 +1281,19 @@ nav {
 #compare .foot button {
   pointer-events: auto;
 }
+.hear {
+  display: flex;
+  gap: 18px;
+  color: #fff;
+}
+.hear .word {
+  min-height: 44px;
+  opacity: 0.65;
+}
+.hear .word[aria-pressed="true"] {
+  opacity: 1;
+  font-weight: 600;
+}
 #compare .foot p {
   font-size: 18px;
   max-width: 34em;

@@ -134,6 +134,8 @@ export interface PreviewClips {
   fps: number;
   before: string[];
   after: string[];
+  sound_before: string | null;
+  sound_after: string | null;
 }
 
 export interface HistoryRecord {
