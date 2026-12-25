@@ -247,6 +247,21 @@ fn can_install_updates() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }
 
+/// Videos another app sent to VidSize, each handed over once. Only phones do this.
+#[tauri::command]
+pub async fn take_shared(app: AppHandle) -> Result<Vec<String>, String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_encoder::AndroidEncoderExt;
+        Ok(app.android_encoder().take_shared().await.map_err(|e| e.to_string())?.paths)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(Vec::new())
+    }
+}
+
 #[tauri::command]
 pub async fn check_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();

@@ -51,7 +51,11 @@ impl Events for AppEvents {
         if watching {
             return;
         }
-        let _ = self.0.notification().builder().title("VidSize").body(done_message(finished, failed, saved_bytes)).show();
+        let notice = self.0.notification().builder().title("VidSize").body(done_message(finished, failed, saved_bytes));
+        // Without a name Android shows a plain "i". This one lives in the Android plugin's resources.
+        #[cfg(target_os = "android")]
+        let notice = notice.icon("ic_stat_vidsize");
+        let _ = notice.show();
     }
 
     fn busy(&self, _busy: bool) {
@@ -126,6 +130,7 @@ pub fn run() {
             commands::scan_folder,
             commands::set_done_with,
             commands::move_to_output,
+            commands::take_shared,
         ])
         .build(tauri::generate_context!())
         .expect("VidSize could not start")

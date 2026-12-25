@@ -9,6 +9,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.WindowManager
+import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.appcompat.app.AppCompatActivity
@@ -117,6 +118,23 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
     private val io = Executors.newFixedThreadPool(3)
     // Adding videos never waits behind pictures being made or a big file being saved.
     private val reader = Executors.newFixedThreadPool(2)
+
+    private val shared = SharedVideos(activity.packageName)
+
+    override fun load(webView: WebView) {
+        shared.take(activity.intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        shared.take(intent)
+    }
+
+    @Command
+    fun takeShared(invoke: Invoke) {
+        val paths = JSArray()
+        shared.drain().forEach { paths.put(it) }
+        invoke.resolve(JSObject().apply { put("paths", paths) })
+    }
 
     // The plugin outlives its first activity, so it follows whichever one is showing.
     private var screen: Activity = activity

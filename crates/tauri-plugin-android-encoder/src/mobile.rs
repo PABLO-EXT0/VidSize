@@ -20,6 +20,7 @@ use crate::models::{
     ProbeVideoRequest,
     PublishVideoRequest,
     PublishVideoResponse,
+    SharedResponse,
     SupportedEncodersResponse,
     VideoMetadata, Result,
 };
@@ -84,6 +85,10 @@ impl<R: Runtime> AndroidEncoder<R> {
     pub async fn keep_awake(&self, payload: KeepAwakeRequest) -> Result<()> {
         self.0.run_mobile_plugin_async::<serde_json::Value>("keepAwake", payload).await?;
         Ok(())
+    }
+
+    pub async fn take_shared(&self) -> Result<SharedResponse> {
+        Ok(self.0.run_mobile_plugin_async("takeShared", ()).await?)
     }
 
     pub async fn install_verified_apk(&self, payload: InstallVerifiedApkRequest) -> Result<InstallVerifiedApkResponse> {

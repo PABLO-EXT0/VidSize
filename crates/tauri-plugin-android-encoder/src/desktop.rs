@@ -19,6 +19,7 @@ use crate::models::{
     ProbeVideoRequest,
     PublishVideoRequest,
     PublishVideoResponse,
+    SharedResponse,
     SupportedEncodersResponse,
     VideoMetadata, Error, Result,
 };
@@ -68,6 +69,10 @@ impl<R: Runtime> AndroidEncoder<R> {
     }
 
     pub async fn keep_awake(&self, _payload: KeepAwakeRequest) -> Result<()> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub async fn take_shared(&self) -> Result<SharedResponse> {
         Err(Error::UnsupportedPlatform)
     }
 

@@ -163,6 +163,11 @@ pub struct SupportedEncoder {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+pub struct SharedResponse {
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupportedEncodersResponse {
     pub encoders: Vec<SupportedEncoder>,

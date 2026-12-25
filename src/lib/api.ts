@@ -23,6 +23,8 @@ export interface Handlers {
   onProgress: (event: JobProgressEvent) => void;
   /** Files dragged over the window at x, let go, or dragged away. */
   onDrag: (state: "over" | "gone", dropped?: string[], x?: number) => void;
+  /** The app is in front again, so another app may have sent it something. */
+  onReturn: () => void;
   /** Asked before the window closes. */
   isBusy: () => boolean;
 }
@@ -31,6 +33,8 @@ export interface Api {
   caps(): Promise<HardwareCaps>;
   version(): Promise<string>;
   probe(paths: string[]): Promise<ProbeResult[]>;
+  /** Videos another app sent here, each given once. */
+  takeShared(): Promise<string[]>;
   scanFolder(folder: string): Promise<FolderScan>;
   /** Removed or shrunk: not to be offered from the folder again. */
   setDoneWith(files: FolderFile[]): Promise<void>;
@@ -111,7 +115,11 @@ async function tauriApi(): Promise<Api> {
         filters: [{ name: "Videos", extensions: [...VIDEO_EXTENSIONS, ...VIDEO_EXTENSIONS.map((e) => e.toUpperCase())] }],
       }),
     pickFolder: () => open({ directory: true }),
-    listen: async ({ onStatus, onProgress, onDrag, isBusy }) => {
+    takeShared: () => invoke("take_shared"),
+    listen: async ({ onStatus, onProgress, onDrag, onReturn, isBusy }) => {
+      // Android resumes the page after it has taken in what another app sent.
+      document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && onReturn());
+      window.addEventListener("focus", () => onReturn());
       await Promise.all([
         listen<JobStatusEvent>("job-status", (e) => onStatus(e.payload)),
         listen<JobProgressEvent>("job-progress", (e) => onProgress(e.payload)),
