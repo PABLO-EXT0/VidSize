@@ -266,6 +266,15 @@ it("never lets the ends of a trim cross", async () => {
   expect(job().options).toMatchObject({ trim_start_sec: null, trim_end_sec: null });
 });
 
+describe("the usual format", () => {
+  it("carries the videos still on it along, and leaves one with its own alone", async () => {
+    await s().addPaths(["/v/a.mp4", "/v/b.mp4"]);
+    s().setOptions(job(1).id, { codec: "av1" });
+    await s().saveSettings({ default_codec: "h264" });
+    expect(s().jobs.map((j) => j.options.codec)).toEqual(["h264", "av1"]);
+  });
+});
+
 describe("pressing", () => {
   beforeEach(() => s().addPaths(["/v/a.mp4", "/v/b.mp4", "/v/squeezed.mp4"]));
   it("sends everything that is safe, with today's settings", async () => {

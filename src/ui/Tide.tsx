@@ -254,6 +254,7 @@ function Say({ v, onCompare }: { v: View; onCompare: () => void }) {
 function Wish(props: { v: View; open: Open | null; setOpen: (open: Open | null) => void; onTrim: () => void }) {
   const { v, open, setOpen } = props;
   const { media, options } = v.job;
+  const usual = usePress((s) => s.settings.default_codec);
   const anchors = useRef<Partial<Record<Open, HTMLElement | null>>>({});
   const word = (name: Open, text: string, disabled = false) => (
     <button
@@ -291,6 +292,20 @@ function Wish(props: { v: View; open: Open | null; setOpen: (open: Open | null) 
         </span>
         {v.plan.can_downscale && <> {word("picture", options.downscale_1080 ? "down to 1080p" : `stay ${stays(v)}`)}</>}
         .
+        {options.codec !== usual && (
+          <>
+            {" "}
+            <span>
+              Only this video.{" "}
+              <Word
+                disabled={v.job.moving}
+                onClick={() => usePress.getState().setOptions(v.id, { codec: usual })}
+              >
+                Back to {CODECS[usual].name}
+              </Word>
+            </span>
+          </>
+        )}
       </p>
       {open && anchors.current[open] && (
         <Choices key={open} v={v} open={open} anchor={anchors.current[open]} onClose={close} />

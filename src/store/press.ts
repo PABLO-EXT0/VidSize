@@ -627,7 +627,13 @@ export const usePress = create<State>((set, get) => {
     saveSettings: async (patch) => {
       const before = get().settings;
       const settings = { ...before, ...patch };
-      set({ settings });
+      // Videos still on the usual format follow it. One that was given its own keeps it.
+      const follows = (j: Job) =>
+        j.state === "ready" && j.options.codec === before.default_codec && settings.default_codec !== before.default_codec;
+      set((s) => ({
+        settings,
+        jobs: s.jobs.map((j) => (follows(j) ? { ...j, options: { ...j.options, codec: settings.default_codec } } : j)),
+      }));
       try {
         await (await api()).saveSettings(settings);
       } catch (e) {
