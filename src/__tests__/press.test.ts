@@ -31,6 +31,8 @@ const files: Record<string, MediaInfo> = {
 
 let on: Handlers;
 let sent: EnqueueRequest[];
+/** What another app has sent and nobody has taken yet. */
+let incoming: string[] = [];
 const event = (job_id: string, status: JobStatus, more = {}) =>
   on.onStatus({
     job_id,
@@ -77,6 +79,7 @@ const fake = {
   cancel: vi.fn(async () => {}),
   pauseAll: vi.fn(async () => {}),
   resumeAll: vi.fn(async () => {}),
+  takeShared: async () => incoming.splice(0),
   checkUpdates: async () => {
     throw "offline";
   },
@@ -204,6 +207,13 @@ describe("adding", () => {
     expect(job(1).options.profile).toBe("custom");
     expect(plan(1).guard).toBe("safe");
     expect(plan(2).guard).toBe("leave");
+  });
+  it("adds what another app sent, on coming back to the front", async () => {
+    incoming.push("/v/a.mp4", "/v/b.mp4");
+    on.onReturn();
+    await vi.waitFor(() => expect(s().jobs.map((j) => j.media.path)).toEqual(["/v/a.mp4", "/v/b.mp4"]));
+    expect(incoming).toHaveLength(0);
+    expect(sent).toHaveLength(0);
   });
   it("adds files dropped on the window", async () => {
     on.onDrag("over");

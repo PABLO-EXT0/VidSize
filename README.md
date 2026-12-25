@@ -10,6 +10,7 @@ Smart cross-platform video compressor for **Linux**, **Windows**, and **Android*
 - **Hardware Acceleration**:
   - **Desktop**: The Linux and Windows release builds include FFmpeg 8.1 (installed as `vidsize-ffmpeg`/`vidsize-ffprobe`), with auto-detected `NVENC`, `VAAPI`, `QSV`, `AMF`, and CPU fallback.
   - **Android**: Native Kotlin AndroidX `Media3 Transformer` / `MediaCodec` hardware encoder plugin.
+- **Send to VidSize (Android)**: share one or several videos from a gallery (such as Sleeve) and they are added here, ready to shrink.
 - **Non-Destructive Safety**: Outputs to `<stem>_vidsize_<profile>.mp4` (or `Movies/VidSize` on Android) with an opt-in **Delete original after verified output** toggle.
 - **Ed25519-Signed Updater Feed**: Protected by a GitHub `release` Environment with required reviewers. See [docs/UPDATER_SETUP.md](docs/UPDATER_SETUP.md).
 

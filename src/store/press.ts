@@ -315,9 +315,16 @@ export const usePress = create<State>((set, get) => {
 
     start: async () => {
       const a = await api();
+      const takeShared = async () => {
+        // Each video's starting size needs the encoders, so early ones wait until those are known.
+        if (!get().ready) return;
+        const paths = await a.takeShared().catch(() => []);
+        await get().addPaths(paths);
+      };
       await a.listen({
         onStatus,
         onProgress,
+        onReturn: () => void takeShared(),
         isBusy: () => get().jobs.some((j) => isBusy(j) || j.moving),
         onDrag: (state, dropped, x) => {
           set({ dragging: state === "over", dropX: x ?? null });
@@ -331,6 +338,7 @@ export const usePress = create<State>((set, get) => {
       set({ ready: true });
       // After the encoders are known, so each video gets the right starting size.
       watch();
+      void takeShared();
       void get().refreshFolder();
       void get().checkUpdates(true);
     },
