@@ -114,10 +114,16 @@ fn video_args(
         "libx264" | "libx265" => {
             push(&mut args, &["-preset", "medium", "-maxrate", &peak, "-bufsize", &buffer]);
         }
-        e if e.ends_with("_nvenc") => push(
-            &mut args,
-            &["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-multipass", "fullres", "-maxrate", &peak, "-bufsize", &buffer],
-        ),
+        e if e.ends_with("_nvenc") => {
+            // AV1 is much quicker without the extra first pass and looks the same,
+            // but its files run about 2% bigger: too much for an exact size.
+            let exact = options.profile == Profile::Custom && options.custom_target_mb.is_some();
+            let (preset, multipass) = if e == "av1_nvenc" && !exact { ("p4", "disabled") } else { ("p5", "fullres") };
+            push(
+                &mut args,
+                &["-preset", preset, "-tune", "hq", "-rc", "vbr", "-multipass", multipass, "-maxrate", &peak, "-bufsize", &buffer],
+            );
+        }
         e if e.ends_with("_amf") => {
             push(&mut args, &["-quality", "quality", "-rc", "vbr_peak", "-maxrate", &peak, "-bufsize", &buffer]);
         }

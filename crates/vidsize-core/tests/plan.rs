@@ -139,6 +139,23 @@ fn exact_size_on_the_processor_uses_two_passes() {
 }
 
 #[test]
+fn only_av1_on_nvidia_skips_the_extra_pass_and_never_for_an_exact_size() {
+    let media = clip(1920, 1080, 30.0, 14.0);
+    let caps = caps(&["av1_nvenc", "hevc_nvenc", "h264_nvenc"]);
+    let args = |options: JobOptions| joined(&media, &options, &caps)[0].clone();
+    let fast = "-preset p4 -tune hq -rc vbr -multipass disabled";
+    let careful = "-preset p5 -tune hq -rc vbr -multipass fullres";
+    let av1 = |profile| JobOptions { codec: Codec::Av1, ..opts(profile) };
+    for profile in [Profile::Large, Profile::Medium, Profile::Small] {
+        assert!(args(av1(profile)).contains(fast));
+    }
+    assert!(args(JobOptions { codec: Codec::Av1, ..exact(25.0) }).contains(careful));
+    for codec in [Codec::Hevc, Codec::H264] {
+        assert!(args(JobOptions { codec, ..opts(Profile::Medium) }).contains(careful));
+    }
+}
+
+#[test]
 fn output_names_keep_dots_in_the_original_name() {
     let mut media = clip(1920, 1080, 30.0, 14.0);
     media.file_name = "trip.day 1.MOV".into();
