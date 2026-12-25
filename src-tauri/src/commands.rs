@@ -15,6 +15,9 @@ use crate::models::{
 };
 use crate::engine::{Control, CANCELLED};
 use crate::{mover, updater, AppState};
+#[cfg(not(target_os = "android"))]
+use crate::handoff;
+use tauri_plugin_android_encoder::SendVideosResponse;
 
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "mxf", "vob",
@@ -104,6 +107,10 @@ pub fn expand(paths: Vec<String>) -> Vec<String> {
     files
 }
 
+pub fn is_video(path: &Path) -> bool {
+    path.extension().is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+}
+
 fn search(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -113,12 +120,9 @@ fn search(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        let is_video = || {
-            path.extension().is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
-        };
         if kind.is_dir() && depth < MAX_FOLDER_DEPTH {
             search(&path, depth + 1, found);
-        } else if kind.is_file() && is_video() {
+        } else if kind.is_file() && is_video(&path) {
             found.push(path);
         }
     }
@@ -271,7 +275,7 @@ fn can_install_updates() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }
 
-/// Videos another app sent to VidSize, each handed over once. Only phones do this.
+/// Videos another app sent to VidSize, each handed over once.
 #[tauri::command]
 pub async fn take_shared(app: AppHandle) -> Result<Vec<String>, String> {
     #[cfg(target_os = "android")]
@@ -281,9 +285,66 @@ pub async fn take_shared(app: AppHandle) -> Result<Vec<String>, String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = app;
-        Ok(Vec::new())
+        use tauri::Manager;
+        Ok(std::mem::take(&mut *app.state::<AppState>().shared.lock().unwrap()))
     }
+}
+
+/// Hands videos to Boxcar or Sleeve. Sleeve is only on phones.
+#[tauri::command]
+pub async fn send_videos(app: AppHandle, to: String, paths: Vec<String>) -> Result<SendVideosResponse, String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_encoder::{AndroidEncoderExt, SendVideosRequest};
+        let request = SendVideosRequest { app: to, paths };
+        app.android_encoder().send_videos(request).await.map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri::Manager;
+        if to != "boxcar" {
+            return Err("Sleeve is only on phones.".into());
+        }
+        let data = app.path().data_dir().map_err(|e| e.to_string())?;
+        let (there, gone): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| Path::new(p).is_file());
+        let mut answer = SendVideosResponse { installed: true, sent: 0, gone: gone.len() as u32 };
+        if there.is_empty() {
+            return Ok(answer);
+        }
+        let Some(program) = handoff::find(&data, &to) else {
+            answer.installed = false;
+            return Ok(answer);
+        };
+        handoff::start(&program, &there).map_err(|e| format!("Boxcar did not start: {e}"))?;
+        answer.sent = there.len() as u32;
+        Ok(answer)
+    }
+}
+
+/// Where to get an app that is not installed: Orbit, or else its download page.
+#[tauri::command]
+pub async fn get_app(app: AppHandle, name: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let page = match name.as_str() {
+        "boxcar" => "https://vortexmc.space/boxcar/",
+        _ => "https://github.com/PABLO-EXT0/Sleeve/releases",
+    };
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_encoder::AndroidEncoderExt;
+        if app.android_encoder().open_orbit().await.map_err(|e| e.to_string())?.opened {
+            return Ok(());
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri::Manager;
+        let data = app.path().data_dir().map_err(|e| e.to_string())?;
+        if let Some(orbit) = handoff::find(&data, "orbit") {
+            return handoff::start(&orbit, &[]).map_err(|e| format!("Orbit did not start: {e}"));
+        }
+    }
+    app.opener().open_url(page, None::<&str>).map_err(|e| format!("The page could not be opened: {e}"))
 }
 
 #[tauri::command]
@@ -305,6 +366,8 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Resul
         let update = app.updater().map_err(failed)?.check().await.map_err(failed)?;
         let update = update.ok_or("You already have the newest version")?;
         update.download_and_install(|_, _| {}, || {}).await.map_err(failed)?;
+        // The new start must not take the old one for the app that is already open.
+        tauri_plugin_single_instance::destroy(&app);
         app.restart();
     }
     #[cfg(mobile)]

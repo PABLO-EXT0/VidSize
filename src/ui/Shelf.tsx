@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useBack } from "../lib/back";
 import { bytes, day, ends } from "../lib/format";
 import { MB } from "../lib/plan";
 import { usePress } from "../store/press";
@@ -8,6 +9,7 @@ import { sound } from "../tide/sound";
 import { clamp, Spring } from "../tide/spring";
 import type { HistoryRecord } from "../types/vidsize";
 import { Dialog, Icon, PHONE, useMedia, useSeen, useTick, Word } from "./parts";
+import { Send, type Choice } from "./Send";
 import { CODECS } from "./words";
 
 /** Every finished video is a glass, with a line where its water used to stand. */
@@ -15,6 +17,10 @@ export function Shelf() {
   const { history, stats, clearHistory } = usePress();
   const [search, setSearch] = useState("");
   const [clearing, setClearing] = useState(false);
+  // null until "Choose several" is pressed.
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [sending, setSending] = useState<Choice | null>(null);
+  useBack(picked !== null, () => setPicked(null));
   if (!history.length) {
     return (
       <div className="head up">
@@ -26,6 +32,13 @@ export function Shelf() {
   const want = search.trim().toLowerCase();
   const found = history.filter((h) => h.file_name.toLowerCase().includes(want));
   const { jobs_completed: count, avg_reduction_pct: average } = stats;
+  const chosen = history.filter((h) => picked?.has(h.id));
+  const toggle = (id: string) =>
+    setPicked((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   return (
     <>
       <div className="head up">
@@ -47,14 +60,50 @@ export function Shelf() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <Word onClick={() => setClearing(true)}>Clear history</Word>
+        {picked ? (
+          <>
+            <Word
+              disabled={!chosen.length}
+              onClick={() =>
+                setSending({
+                  name: chosen.length === 1 ? chosen[0].file_name : `${chosen.length} videos`,
+                  paths: chosen.map((h) => h.output_path),
+                })
+              }
+            >
+              {chosen.length ? `Send ${chosen.length} to` : "Tap videos to send"}
+            </Word>
+            <Word onClick={() => setPicked(null)}>Done</Word>
+          </>
+        ) : (
+          <>
+            <Word onClick={() => setPicked(new Set())}>Choose several</Word>
+            <Word onClick={() => setClearing(true)}>Clear history</Word>
+          </>
+        )}
       </div>
       <div id="cups">
         {found.map((h, i) => (
-          <Stood key={h.id} record={h} order={i} />
+          <Stood
+            key={h.id}
+            record={h}
+            order={i}
+            picked={picked ? picked.has(h.id) : null}
+            onPick={() => toggle(h.id)}
+            onSend={() => setSending({ name: h.file_name, paths: [h.output_path] })}
+          />
         ))}
         {!found.length && <p className="none">No finished video has that name.</p>}
       </div>
+      {sending && (
+        <Send
+          choices={[sending]}
+          onClose={() => {
+            setSending(null);
+            setPicked(null);
+          }}
+        />
+      )}
       {clearing && (
         <Dialog label="Clear the history" onClose={() => setClearing(false)}>
           <h2>Clear the history?</h2>
@@ -100,7 +149,20 @@ function Total({ bytesBack }: { bytesBack: number }) {
 const SMALL = [104, 122] as const;
 const USUAL = [132, 154] as const;
 
-function Stood({ record: h, order }: { record: HistoryRecord; order: number }) {
+function Stood({
+  record: h,
+  order,
+  picked,
+  onPick,
+  onSend,
+}: {
+  record: HistoryRecord;
+  order: number;
+  /** null when nothing is being chosen. */
+  picked: boolean | null;
+  onPick: () => void;
+  onSend: () => void;
+}) {
   const card = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const glass = useRef<Glass | null>(null);
@@ -163,15 +225,26 @@ function Stood({ record: h, order }: { record: HistoryRecord; order: number }) {
         {Math.round(h.reduction_pct)}% smaller, {CODECS[h.codec].name}
       </p>
       <p>{day(h.completed_at)}</p>
-      <Word
-        label={`Show file, ${h.file_name}`}
-        onClick={() => {
-          sound.click();
-          void usePress.getState().showFile(h.output_path);
-        }}
-      >
-        Show file
-      </Word>
+      {picked === null ? (
+        <div className="for">
+          <Word
+            label={`Show file, ${h.file_name}`}
+            onClick={() => {
+              sound.click();
+              void usePress.getState().showFile(h.output_path);
+            }}
+          >
+            Show file
+          </Word>
+          <Word label={`Send to, ${h.file_name}`} onClick={onSend}>
+            Send to
+          </Word>
+        </div>
+      ) : (
+        <button type="button" className="word" aria-pressed={picked} aria-label={`Choose ${h.file_name}`} onClick={onPick}>
+          {picked ? "Chosen ✓" : "Choose"}
+        </button>
+      )}
     </article>
   );
 }

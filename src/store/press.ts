@@ -1,6 +1,6 @@
 // Everything on screen, and what each button does to it.
 import { create } from "zustand";
-import { api, reason } from "../lib/api";
+import { api, reason, type OtherApp } from "../lib/api";
 import { POSTER_AT } from "../tide/film";
 import { MB, MIN_TRIM_SEC, plan } from "../lib/plan";
 import type {
@@ -119,6 +119,9 @@ interface State {
   /** Makes the seconds Compare plays. Call `stop` to give up on them. */
   preview(id: string, onProgress: (share: number) => void): { clips: Promise<PreviewClips>; stop: () => void };
   showFile(path: string): Promise<void>;
+  /** Hands finished videos to another app. False when that app is not there. */
+  send(to: OtherApp, paths: string[]): Promise<boolean>;
+  getApp(to: OtherApp): Promise<void>;
   clearHistory(): Promise<void>;
   saveSettings(patch: Partial<AppSettings>): Promise<void>;
   chooseOutputDir(): Promise<void>;
@@ -619,6 +622,24 @@ export const usePress = create<State>((set, get) => {
     },
     showFile: async (path) => {
       await (await api()).showFile(path).catch((e) => get().say(reason(e), true));
+    },
+
+    send: async (to, paths) => {
+      try {
+        const { installed, sent, gone } = await (await api()).sendVideos(to, paths);
+        if (!installed) return false;
+        const videos = (n: number) => (n === 1 ? "1 video" : `${n} videos`);
+        const lost = gone === 1 ? "1 is no longer where it was." : `${gone} are no longer where they were.`;
+        const name = { boxcar: "Boxcar", sleeve: "Sleeve", locked: "Sleeve, for Locked" }[to];
+        if (!sent) get().say(gone === 1 ? "That video is no longer where it was." : lost, true);
+        else get().say(`Sent ${videos(sent)} to ${name}.${gone ? ` ${lost}` : ""}`, gone > 0);
+      } catch (e) {
+        get().say(reason(e), true);
+      }
+      return true;
+    },
+    getApp: async (to) => {
+      await (await api()).getApp(to === "boxcar" ? "boxcar" : "sleeve").catch((e) => get().say(reason(e), true));
     },
 
     clearHistory: async () => {

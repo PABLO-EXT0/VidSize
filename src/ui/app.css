@@ -1425,6 +1425,16 @@ nav {
   color: #fff;
   font-weight: 600;
 }
+.stood .for {
+  display: flex;
+  gap: 22px;
+}
+.word[aria-pressed="true"] {
+  font-weight: 700;
+}
+.ask .word[aria-pressed="false"] {
+  color: var(--soft);
+}
 .stood .word {
   font-size: 15px;
   line-height: 40px;

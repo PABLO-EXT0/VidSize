@@ -212,6 +212,8 @@ export function standIn(): Api {
     pickVideos: async () => CLIPS.map((c) => c.path),
     pickFolder: async () => "/videos",
     takeShared: async () => [],
+    sendVideos: async (_, paths) => ({ installed: true, sent: paths.length, gone: 0 }),
+    getApp: async () => {},
     scanFolder: async () => ({ ready: CLIPS.map((c) => ({ path: c.path, size: 1 })), waiting: 0 }),
     setDoneWith: async () => {},
     moveToOutput: async (path) => path.replace(/^.*\//, `${settings.output_dir}/`),
