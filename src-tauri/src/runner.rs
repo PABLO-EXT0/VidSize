@@ -73,9 +73,24 @@ struct Inner {
 pub struct Runner(Arc<Inner>);
 
 impl Runner {
-    pub fn new(engine: Arc<dyn Engine>, events: Arc<dyn Events>, history: HistoryDb, limit: usize) -> Self {
-        let queue = Mutex::new(Queue { limit: limit.clamp(1, 8), ..Default::default() });
-        Self(Arc::new(Inner { engine, events, history, queue, told_busy: Mutex::new(false), pressed: Mutex::default() }))
+    pub fn new(
+        engine: Arc<dyn Engine>,
+        events: Arc<dyn Events>,
+        history: HistoryDb,
+        limit: usize,
+    ) -> Self {
+        let queue = Mutex::new(Queue {
+            limit: limit.clamp(1, 8),
+            ..Default::default()
+        });
+        Self(Arc::new(Inner {
+            engine,
+            events,
+            history,
+            queue,
+            told_busy: Mutex::new(false),
+            pressed: Mutex::default(),
+        }))
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -95,7 +110,9 @@ impl Runner {
                 if q.running.contains_key(&job.id) || q.waiting.iter().any(|w| w.id == job.id) {
                     continue;
                 }
-                self.0.events.status(JobStatusEvent::new(&job.id, JobStatus::Queued));
+                self.0
+                    .events
+                    .status(JobStatusEvent::new(&job.id, JobStatus::Queued));
                 q.waiting.push_back(job);
             }
         }
@@ -120,11 +137,15 @@ impl Runner {
                 if q.held || q.running.len() >= q.limit {
                     return;
                 }
-                let Some(job) = q.waiting.pop_front() else { return };
+                let Some(job) = q.waiting.pop_front() else {
+                    return;
+                };
                 let control = Arc::new(Control::default());
                 q.running.insert(job.id.clone(), control.clone());
                 // Sent under the lock, so a pause cannot be reported before this.
-                self.0.events.status(JobStatusEvent::new(&job.id, JobStatus::Compressing));
+                self.0
+                    .events
+                    .status(JobStatusEvent::new(&job.id, JobStatus::Compressing));
                 (job, control)
             };
             let runner = self.clone();
@@ -135,9 +156,18 @@ impl Runner {
     pub fn pause(&self, id: &str, paused: bool) -> Result<(), String> {
         // Held until the status is sent, so it can never arrive after the job's last one.
         let q = self.queue();
-        let control = q.running.get(id).ok_or("This video is not being shrunk right now")?;
-        control.set_paused(paused).map_err(|e| format!("It could not be paused: {e}"))?;
-        let status = if paused { JobStatus::Paused } else { JobStatus::Compressing };
+        let control = q
+            .running
+            .get(id)
+            .ok_or("This video is not being shrunk right now")?;
+        control
+            .set_paused(paused)
+            .map_err(|e| format!("It could not be paused: {e}"))?;
+        let status = if paused {
+            JobStatus::Paused
+        } else {
+            JobStatus::Compressing
+        };
         self.0.events.status(JobStatusEvent::new(id, status));
         Ok(())
     }
@@ -153,7 +183,9 @@ impl Runner {
                 return Ok(());
             }
             q.held = true;
-            let Queue { running, set_aside, .. } = &mut *q;
+            let Queue {
+                running, set_aside, ..
+            } = &mut *q;
             for (id, control) in running.iter() {
                 if control.is_cancelled() {
                     continue;
@@ -161,10 +193,15 @@ impl Runner {
                 if !freeze {
                     set_aside.insert(id.clone());
                     control.cancel();
-                    self.0.events.status(JobStatusEvent::new(id, JobStatus::Queued));
+                    self.0
+                        .events
+                        .status(JobStatusEvent::new(id, JobStatus::Queued));
                 } else if !control.is_paused() {
                     match control.set_paused(true) {
-                        Ok(()) => self.0.events.status(JobStatusEvent::new(id, JobStatus::Paused)),
+                        Ok(()) => self
+                            .0
+                            .events
+                            .status(JobStatusEvent::new(id, JobStatus::Paused)),
                         Err(e) => failed = Err(format!("It could not be paused: {e}")),
                     }
                 }
@@ -180,9 +217,16 @@ impl Runner {
         {
             let mut q = self.queue();
             q.held = false;
-            for (id, control) in q.running.iter().filter(|(_, c)| c.is_paused() && !c.is_cancelled()) {
+            for (id, control) in q
+                .running
+                .iter()
+                .filter(|(_, c)| c.is_paused() && !c.is_cancelled())
+            {
                 match control.set_paused(false) {
-                    Ok(()) => self.0.events.status(JobStatusEvent::new(id, JobStatus::Compressing)),
+                    Ok(()) => self
+                        .0
+                        .events
+                        .status(JobStatusEvent::new(id, JobStatus::Compressing)),
                     Err(e) => failed = Err(format!("It could not carry on: {e}")),
                 }
             }
@@ -201,7 +245,9 @@ impl Runner {
             control.cancel();
         } else if let Some(at) = q.waiting.iter().position(|j| j.id == id) {
             q.waiting.remove(at);
-            self.0.events.status(JobStatusEvent::new(id, JobStatus::Cancelled));
+            self.0
+                .events
+                .status(JobStatusEvent::new(id, JobStatus::Cancelled));
             drop(q);
             self.finish_if_empty();
         }
@@ -233,12 +279,21 @@ impl Runner {
     /// Deletes the original of a finished job, because the person checked the
     /// copy and asked. False means they said no when the system asked again.
     pub async fn delete_original(&self, id: &str) -> Result<bool, String> {
-        let job = self.pressed().get(id).cloned().ok_or("The original of this video cannot be deleted from here")?;
+        let job = self
+            .pressed()
+            .get(id)
+            .cloned()
+            .ok_or("The original of this video cannot be deleted from here")?;
         let copy = self.0.engine.probe(&job.copy).await;
         if job.copy == job.original || !copy.is_ok_and(|c| c.size_bytes == job.copy_bytes) {
             return Err("The new copy is missing or has changed, so the original was kept.".into());
         }
-        if !self.0.engine.remove_original(&job.original, job.original_bytes).await? {
+        if !self
+            .0
+            .engine
+            .remove_original(&job.original, job.original_bytes)
+            .await?
+        {
             return Ok(false);
         }
         self.pressed().remove(id);
@@ -254,7 +309,8 @@ impl Runner {
         let last_sent = Mutex::new(None::<Instant>);
         let on_progress = |done: f64, speed: Option<f64>| {
             let mut last = last_sent.lock().unwrap_or_else(|e| e.into_inner());
-            if control.is_paused() || last.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+            if control.is_paused() || last.is_some_and(|t| t.elapsed() < Duration::from_millis(200))
+            {
                 return;
             }
             *last = Some(Instant::now());
@@ -331,7 +387,11 @@ impl Runner {
                 return;
             }
             q.held = false;
-            (std::mem::take(&mut q.finished), std::mem::take(&mut q.failed), std::mem::take(&mut q.saved_bytes))
+            (
+                std::mem::take(&mut q.finished),
+                std::mem::take(&mut q.failed),
+                std::mem::take(&mut q.saved_bytes),
+            )
         };
         if finished + failed > 0 {
             self.0.events.all_done(finished, failed, saved);
@@ -348,7 +408,12 @@ impl Runner {
     }
 }
 
-fn history_record(job: &EnqueueRequest, done: &Finished, elapsed: Duration, deleted: bool) -> HistoryRecord {
+fn history_record(
+    job: &EnqueueRequest,
+    done: &Finished,
+    elapsed: Duration,
+    deleted: bool,
+) -> HistoryRecord {
     let p = plan(&job.media, &job.options, &EncoderCaps::default());
     let saved = p.source_bytes as i64 - done.size_bytes as i64;
     HistoryRecord {

@@ -20,7 +20,8 @@ impl HistoryDb {
             tracing::error!("history could not be opened, starting a new one: {reason}");
             let path = app_data_dir.join("vidsize.db");
             let _ = std::fs::rename(&path, app_data_dir.join("vidsize.damaged.db"));
-            Self::open(app_data_dir).or_else(|_| Self::set_up(Connection::open_in_memory().map_err(|e| e.to_string())?))
+            Self::open(app_data_dir)
+                .or_else(|_| Self::set_up(Connection::open_in_memory().map_err(|e| e.to_string())?))
         })
     }
 
@@ -30,8 +31,12 @@ impl HistoryDb {
             .map_err(|e| format!("Failed to create app data directory: {e}"))?;
 
         let db_path = app_data_dir.join("vidsize.db");
-        let conn = Connection::open(&db_path)
-            .map_err(|e| format!("Failed to open SQLite database at {}: {e}", db_path.display()))?;
+        let conn = Connection::open(&db_path).map_err(|e| {
+            format!(
+                "Failed to open SQLite database at {}: {e}",
+                db_path.display()
+            )
+        })?;
         Self::set_up(conn)
     }
 
@@ -135,8 +140,11 @@ impl HistoryDb {
             .conn
             .lock()
             .map_err(|_| "History DB lock poisoned".to_string())?;
-        conn.execute("UPDATE history SET deleted_original = 1 WHERE id = ?1", params![id])
-            .map_err(|e| format!("Failed to update history record: {e}"))?;
+        conn.execute(
+            "UPDATE history SET deleted_original = 1 WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| format!("Failed to update history record: {e}"))?;
         Ok(())
     }
 
@@ -197,24 +205,39 @@ impl HistoryDb {
 
     /// Remembers videos that were removed or shrunk, so the folder does not offer them again.
     pub fn set_done_with(&self, files: &[(String, u64)]) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|_| "History DB lock poisoned".to_string())?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| "History DB lock poisoned".to_string())?;
         for (path, bytes) in files {
-            conn.execute("INSERT OR IGNORE INTO done_with (path, bytes) VALUES (?1, ?2)", params![path, *bytes as i64])
-                .map_err(|e| format!("Failed to remember a video: {e}"))?;
+            conn.execute(
+                "INSERT OR IGNORE INTO done_with (path, bytes) VALUES (?1, ?2)",
+                params![path, *bytes as i64],
+            )
+            .map_err(|e| format!("Failed to remember a video: {e}"))?;
         }
         Ok(())
     }
 
     pub fn done_with(&self) -> Result<std::collections::HashSet<(String, u64)>, String> {
-        let conn = self.conn.lock().map_err(|_| "History DB lock poisoned".to_string())?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| "History DB lock poisoned".to_string())?;
         // The history counts too, for videos shrunk before this list existed.
         let mut query = conn
             .prepare("SELECT path, bytes FROM done_with UNION SELECT input_path, original_bytes FROM history")
             .map_err(|e| format!("Failed to read the remembered videos: {e}"))?;
         let rows = query
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0) as u64)))
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.max(0) as u64,
+                ))
+            })
             .map_err(|e| format!("Failed to read the remembered videos: {e}"))?;
-        rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read the remembered videos: {e}"))
+        rows.collect::<Result<_, _>>()
+            .map_err(|e| format!("Failed to read the remembered videos: {e}"))
     }
 
     pub fn clear_history(&self) -> Result<(), String> {
@@ -222,8 +245,11 @@ impl HistoryDb {
             .conn
             .lock()
             .map_err(|_| "History DB lock poisoned".to_string())?;
-        conn.execute("INSERT OR IGNORE INTO done_with SELECT input_path, original_bytes FROM history", [])
-            .map_err(|e| format!("Failed to clear history: {e}"))?;
+        conn.execute(
+            "INSERT OR IGNORE INTO done_with SELECT input_path, original_bytes FROM history",
+            [],
+        )
+        .map_err(|e| format!("Failed to clear history: {e}"))?;
         conn.execute("DELETE FROM history", [])
             .map_err(|e| format!("Failed to clear history: {e}"))?;
         Ok(())
@@ -332,7 +358,11 @@ impl HistoryDb {
         )?;
         set_setting(&conn, "default_profile", &settings.default_profile)?;
         set_setting(&conn, "default_codec", &settings.default_codec)?;
-        set_setting(&conn, "watch_folder", settings.watch_folder.as_deref().unwrap_or(""))?;
+        set_setting(
+            &conn,
+            "watch_folder",
+            settings.watch_folder.as_deref().unwrap_or(""),
+        )?;
 
         Ok(())
     }

@@ -130,9 +130,10 @@ export interface Footage {
   frames: string[];
 }
 
-export interface PreviewFrames {
-  before: string;
-  after: string;
+export interface PreviewClips {
+  fps: number;
+  before: string[];
+  after: string[];
 }
 
 export interface HistoryRecord {

@@ -9,21 +9,32 @@ import { tank } from "../tide/tank";
 import { Big, useTick } from "./parts";
 import type { View } from "./view";
 
-async function toCanvas(url: string): Promise<HTMLCanvasElement> {
+async function load(url: string): Promise<HTMLImageElement> {
   const image = new Image();
   image.src = url;
   await image.decode();
-  const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [image.width, image.height];
-  canvas.getContext("2d")?.drawImage(image, 0, 0);
-  return canvas;
+  return image;
+}
+interface Film {
+  fps: number;
+  before: HTMLImageElement[];
+  after: HTMLImageElement[];
+  canvases: [HTMLCanvasElement, HTMLCanvasElement];
+  since: number;
+  shown: number;
+}
+function draw(film: Film, at: number): void {
+  film.shown = at;
+  [film.before, film.after].forEach((side, i) => film.canvases[i].getContext("2d")?.drawImage(side[at], 0, 0));
 }
 const keep = (share: number) => clamp(share, 0.03, 0.97);
 
-/** Shrinks one moment of the clip for real, and parts it from the original with an upright waterline. */
+/** Shrinks a few seconds of the clip for real, plays them, and parts it from the original with an upright waterline. */
 export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
   const [state, setState] = useState<"waiting" | "shown" | "failed">("waiting");
   const [error, setError] = useState("");
+  const [done, setDone] = useState(0);
+  const film = useRef<Film | null>(null);
   const [line, setLine] = useState(0.5);
   const held = useRef<{ id: number; off: number; x: number } | null>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -36,13 +47,19 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
     let open = true;
     const back = document.activeElement as HTMLElement | null;
     tank.setComparing(true);
-    usePress
-      .getState()
-      .preview(id)
-      .then(({ before, after }) => Promise.all([toCanvas(before), toCanvas(after)]))
-      .then(([before, after]) => {
+    const { clips, stop } = usePress.getState().preview(id, (share) => open && setDone(share));
+    clips
+      .then(async ({ fps, before, after }) => {
+        const [first, second] = await Promise.all([Promise.all(before.map(load)), Promise.all(after.map(load))]);
         if (!open) return;
-        tank.pairUp(before, after);
+        const canvases = [first[0], second[0]].map((image) => {
+          const canvas = document.createElement("canvas");
+          [canvas.width, canvas.height] = [image.width, image.height];
+          return canvas;
+        }) as [HTMLCanvasElement, HTMLCanvasElement];
+        film.current = { fps, before: first, after: second, canvases, since: performance.now(), shown: 0 };
+        draw(film.current, 0);
+        tank.pairUp(...canvases);
         setState("shown");
       })
       .catch((e) => {
@@ -52,6 +69,8 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
       });
     return () => {
       open = false;
+      stop();
+      film.current = null;
       tank.setComparing(false);
       // The tank's words can only take the focus once they are back.
       setTimeout(() => back?.focus({ preventScroll: true }));
@@ -74,6 +93,15 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
     const { W, m, small } = tank.size;
     const { compare } = tank.water;
     if (state !== "shown") return;
+    const f = film.current;
+    if (f) {
+      // Both sides take the same frame, so they never drift apart.
+      const at = Math.floor(((performance.now() - f.since) / 1000) * f.fps) % f.before.length;
+      if (at !== f.shown) {
+        draw(f, at);
+        tank.playPair(...f.canvases);
+      }
+    }
     compare.x.to = line * W;
     if (held.current) compare.x.jump(line * W);
     const x = compare.x.x;
@@ -124,12 +152,12 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
     setLine((was) => keep(was + step));
   };
   const say = {
-    waiting: "Shrinking one moment of it to show you",
+    waiting: `Shrinking a few seconds of it to show you, ${Math.round(done * 100)}%`,
     shown:
       v.quality < 1
         ? "Too small. This is how it breaks up."
-        : "The same moment, twice. Drag the waterline and look closely.",
-    failed: `This moment could not be shown. ${error}`,
+        : "The same seconds, twice. Drag the waterline and look closely.",
+    failed: `These seconds could not be shown. ${error}`,
   }[state];
   return (
     <section
@@ -174,7 +202,7 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
         <p role="status" className={state === "waiting" ? "waiting" : undefined}>
           {say}
         </p>
-        <Big onClick={onClose}>Back to the tank</Big>
+        <Big onClick={onClose}>{state === "waiting" ? "Cancel" : "Back to the tank"}</Big>
       </div>
     </section>
   );

@@ -58,7 +58,11 @@ pub fn set_paused(pid: u32, paused: bool) -> Result<(), String> {
         if process.is_null() {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        let status = if paused { NtSuspendProcess(process) } else { NtResumeProcess(process) };
+        let status = if paused {
+            NtSuspendProcess(process)
+        } else {
+            NtResumeProcess(process)
+        };
         CloseHandle(process);
         if status >= 0 {
             Ok(())

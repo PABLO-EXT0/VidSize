@@ -4,27 +4,17 @@ use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::models::{
-    CancelCompressionRequest,
-    CompressVideoRequest,
-    CompressVideoResponse,
-    DeleteOriginalRequest,
-    DeleteOriginalResponse,
-    DiscardVideoRequest,
-    ExtractFramesRequest,
-    ExtractFramesResponse,
-    InstallVerifiedApkRequest,
-    InstallVerifiedApkResponse,
-    KeepAwakeRequest,
-    OpenVideoRequest,
-    ProbeVideoRequest,
-    PublishVideoRequest,
-    PublishVideoResponse,
-    SharedResponse,
-    SupportedEncodersResponse,
-    VideoMetadata, Error, Result,
+    CancelCompressionRequest, CompressVideoRequest, CompressVideoResponse, DeleteOriginalRequest,
+    DeleteOriginalResponse, DiscardVideoRequest, Error, ExtractFramesRequest,
+    ExtractFramesResponse, InstallVerifiedApkRequest, InstallVerifiedApkResponse, KeepAwakeRequest,
+    OpenVideoRequest, ProbeVideoRequest, PublishVideoRequest, PublishVideoResponse, Result,
+    SharedResponse, SupportedEncodersResponse, VideoMetadata,
 };
 
-pub fn init<R: Runtime, C: DeserializeOwned>(_app: &AppHandle<R>, _api: PluginApi<R, C>) -> AndroidEncoder<R> {
+pub fn init<R: Runtime, C: DeserializeOwned>(
+    _app: &AppHandle<R>,
+    _api: PluginApi<R, C>,
+) -> AndroidEncoder<R> {
     AndroidEncoder(PhantomData)
 }
 
@@ -40,11 +30,17 @@ impl<R: Runtime> AndroidEncoder<R> {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub async fn extract_frames(&self, _payload: ExtractFramesRequest) -> Result<ExtractFramesResponse> {
+    pub async fn extract_frames(
+        &self,
+        _payload: ExtractFramesRequest,
+    ) -> Result<ExtractFramesResponse> {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub async fn compress_video(&self, _payload: CompressVideoRequest) -> Result<CompressVideoResponse> {
+    pub async fn compress_video(
+        &self,
+        _payload: CompressVideoRequest,
+    ) -> Result<CompressVideoResponse> {
         Err(Error::UnsupportedPlatform)
     }
 
@@ -52,7 +48,10 @@ impl<R: Runtime> AndroidEncoder<R> {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub async fn publish_video(&self, _payload: PublishVideoRequest) -> Result<PublishVideoResponse> {
+    pub async fn publish_video(
+        &self,
+        _payload: PublishVideoRequest,
+    ) -> Result<PublishVideoResponse> {
         Err(Error::UnsupportedPlatform)
     }
 
@@ -60,7 +59,10 @@ impl<R: Runtime> AndroidEncoder<R> {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub async fn delete_original(&self, _payload: DeleteOriginalRequest) -> Result<DeleteOriginalResponse> {
+    pub async fn delete_original(
+        &self,
+        _payload: DeleteOriginalRequest,
+    ) -> Result<DeleteOriginalResponse> {
         Err(Error::UnsupportedPlatform)
     }
 
@@ -76,7 +78,10 @@ impl<R: Runtime> AndroidEncoder<R> {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub async fn install_verified_apk(&self, _payload: InstallVerifiedApkRequest) -> Result<InstallVerifiedApkResponse> {
+    pub async fn install_verified_apk(
+        &self,
+        _payload: InstallVerifiedApkRequest,
+    ) -> Result<InstallVerifiedApkResponse> {
         Err(Error::UnsupportedPlatform)
     }
 }

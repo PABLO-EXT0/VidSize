@@ -13,7 +13,8 @@ use sha2::{Digest, Sha256};
 
 use crate::models::UpdateInfo;
 
-pub const FEED: &str = "https://github.com/PABLO-EXT0/VidSize/releases/download/vidsize-channel/latest.json";
+pub const FEED: &str =
+    "https://github.com/PABLO-EXT0/VidSize/releases/download/vidsize-channel/latest.json";
 pub const DOWNLOAD_PAGE: &str = "https://github.com/PABLO-EXT0/VidSize/releases/latest";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -59,16 +60,31 @@ fn client(timeout: Duration) -> Result<reqwest::Client, String> {
 
 pub async fn fetch_manifest() -> Result<Manifest, String> {
     let offline = |_| "VidSize could not reach the update page. Check your connection.".to_string();
-    let response = client(Duration::from_secs(12))?.get(FEED).send().await.map_err(offline)?;
+    let response = client(Duration::from_secs(12))?
+        .get(FEED)
+        .send()
+        .await
+        .map_err(offline)?;
     if !response.status().is_success() {
-        return Err(format!("The update page answered with an error ({})", response.status().as_u16()));
+        return Err(format!(
+            "The update page answered with an error ({})",
+            response.status().as_u16()
+        ));
     }
     serde_json::from_slice(&response.bytes().await.map_err(offline)?)
         .map_err(|_| "The update page sent something VidSize does not understand".to_string())
 }
 
-pub fn compare(manifest: &Manifest, current: &str, platform: &str, can_install: bool) -> Result<UpdateInfo, String> {
-    let parse = |v: &str| Version::parse(v.trim_start_matches('v')).map_err(|e| format!("Bad version number {v}: {e}"));
+pub fn compare(
+    manifest: &Manifest,
+    current: &str,
+    platform: &str,
+    can_install: bool,
+) -> Result<UpdateInfo, String> {
+    let parse = |v: &str| {
+        Version::parse(v.trim_start_matches('v'))
+            .map_err(|e| format!("Bad version number {v}: {e}"))
+    };
     let newer = parse(&manifest.version)? > parse(current)?;
     Ok(UpdateInfo {
         current_version: current.to_string(),
@@ -85,13 +101,22 @@ pub fn compare(manifest: &Manifest, current: &str, platform: &str, can_install: 
 /// form Tauri writes them: base64 around a minisign text file.
 pub fn verify(bytes: &[u8], asset: &Asset, key: &str) -> Result<(), String> {
     let unwrap = |s: &str| {
-        STANDARD.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok()).ok_or("The update's signature is unreadable")
+        STANDARD
+            .decode(s.trim())
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+            .ok_or("The update's signature is unreadable")
     };
     let key = PublicKey::decode(&unwrap(key)?).map_err(|e| format!("Bad release key: {e}"))?;
-    let signature = Signature::decode(&unwrap(&asset.signature)?).map_err(|e| format!("Bad signature: {e}"))?;
-    key.verify(bytes, &signature, true).map_err(|_| "This update was not signed by VidSize, so it was not installed")?;
+    let signature =
+        Signature::decode(&unwrap(&asset.signature)?).map_err(|e| format!("Bad signature: {e}"))?;
+    key.verify(bytes, &signature, true)
+        .map_err(|_| "This update was not signed by VidSize, so it was not installed")?;
     if let Some(expected) = &asset.sha256 {
-        let actual: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let actual: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if !actual.eq_ignore_ascii_case(expected.trim()) {
             return Err("The update did not download correctly. Try again.".into());
         }
@@ -100,12 +125,26 @@ pub fn verify(bytes: &[u8], asset: &Asset, key: &str) -> Result<(), String> {
 }
 
 /// Downloads the file for `platform` and returns it only if it is genuine.
-pub async fn download_verified(manifest: &Manifest, platform: &str, key: &str) -> Result<Vec<u8>, String> {
-    let asset = manifest.platforms.get(platform).ok_or("There is no update for this device yet")?;
+pub async fn download_verified(
+    manifest: &Manifest,
+    platform: &str,
+    key: &str,
+) -> Result<Vec<u8>, String> {
+    let asset = manifest
+        .platforms
+        .get(platform)
+        .ok_or("There is no update for this device yet")?;
     let failed = |_| "The update did not finish downloading. Try again.".to_string();
-    let response = client(Duration::from_secs(900))?.get(&asset.url).send().await.map_err(failed)?;
+    let response = client(Duration::from_secs(900))?
+        .get(&asset.url)
+        .send()
+        .await
+        .map_err(failed)?;
     if !response.status().is_success() {
-        return Err(format!("The update could not be downloaded ({})", response.status().as_u16()));
+        return Err(format!(
+            "The update could not be downloaded ({})",
+            response.status().as_u16()
+        ));
     }
     let bytes = response.bytes().await.map_err(failed)?.to_vec();
     verify(&bytes, asset, key)?;

@@ -46,7 +46,10 @@ fn an_old_history_gains_the_picture_size() {
     history.insert_record(&record("2", 100, 40)).unwrap();
     let rows = history.get_history(10).unwrap();
     assert_eq!((rows[0].width, rows[0].height), (1920, 1080));
-    assert_eq!((rows[1].id.as_str(), rows[1].width, rows[1].height), ("1", 0, 0));
+    assert_eq!(
+        (rows[1].id.as_str(), rows[1].width, rows[1].height),
+        ("1", 0, 0)
+    );
     assert!(!dir.path().join("vidsize.damaged.db").exists());
 }
 
@@ -57,7 +60,10 @@ fn a_damaged_history_is_set_aside() {
     let history = HistoryDb::open_or_reset(dir.path()).unwrap();
     assert!(history.get_history(10).unwrap().is_empty());
     history.insert_record(&record("1", 100, 40)).unwrap();
-    assert_eq!(std::fs::read(dir.path().join("vidsize.damaged.db")).unwrap(), vec![7u8; 4096]);
+    assert_eq!(
+        std::fs::read(dir.path().join("vidsize.damaged.db")).unwrap(),
+        vec![7u8; 4096]
+    );
 }
 
 #[test]
@@ -90,30 +96,64 @@ fn stats_add_up_and_settings_are_kept() {
         default_codec: "av1".into(),
     };
     history.save_settings(&settings).unwrap();
-    assert_eq!(HistoryDb::open(dir.path()).unwrap().get_settings().unwrap(), settings);
+    assert_eq!(
+        HistoryDb::open(dir.path()).unwrap().get_settings().unwrap(),
+        settings
+    );
 }
 
 /// The interface reads these names. Changing one means changing `src/types/vidsize.ts`.
 #[test]
 fn the_names_sent_to_the_interface() {
     fn keys(value: impl serde::Serialize) -> Vec<String> {
-        let mut keys: Vec<String> = serde_json::to_value(value).unwrap().as_object().unwrap().keys().cloned().collect();
+        let mut keys: Vec<String> = serde_json::to_value(value)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
         keys.sort();
         keys
     }
     assert_eq!(
         keys(HardwareCaps::default()),
-        ["can_pause", "can_tonemap", "encoders", "ffmpeg_path", "ffprobe_path", "platform", "vaapi_device"]
+        [
+            "can_pause",
+            "can_tonemap",
+            "encoders",
+            "ffmpeg_path",
+            "ffprobe_path",
+            "platform",
+            "vaapi_device"
+        ]
     );
     assert_eq!(
         keys(JobStatusEvent::new("x", JobStatus::Queued)),
-        ["deleted_original", "encoder", "error_message", "job_id", "note", "output_path", "output_size_bytes", "status"]
+        [
+            "deleted_original",
+            "encoder",
+            "error_message",
+            "job_id",
+            "note",
+            "output_path",
+            "output_size_bytes",
+            "status"
+        ]
     );
     assert_eq!(
-        keys(JobProgressEvent { job_id: "x".into(), progress_pct: 1.0, speed: None, eta_sec: None }),
+        keys(JobProgressEvent {
+            job_id: "x".into(),
+            progress_pct: 1.0,
+            speed: None,
+            eta_sec: None
+        }),
         ["eta_sec", "job_id", "progress_pct", "speed"]
     );
-    assert_eq!(serde_json::to_value(JobStatus::Compressing).unwrap(), "compressing");
+    assert_eq!(
+        serde_json::to_value(JobStatus::Compressing).unwrap(),
+        "compressing"
+    );
 }
 
 // A throwaway key made with `tauri signer generate`, used for this file only.
@@ -132,8 +172,24 @@ fn only_a_genuine_update_is_accepted() {
     verify(PAYLOAD, &asset, KEY).unwrap();
     assert!(verify(b"VidSize updater test payloaD\n", &asset, KEY).is_err());
     assert!(verify(PAYLOAD, &asset, OTHER_KEY).is_err());
-    assert!(verify(PAYLOAD, &Asset { signature: String::new(), ..asset.clone() }, KEY).is_err());
-    assert!(verify(PAYLOAD, &Asset { sha256: Some("00".into()), ..asset }, KEY).is_err());
+    assert!(verify(
+        PAYLOAD,
+        &Asset {
+            signature: String::new(),
+            ..asset.clone()
+        },
+        KEY
+    )
+    .is_err());
+    assert!(verify(
+        PAYLOAD,
+        &Asset {
+            sha256: Some("00".into()),
+            ..asset
+        },
+        KEY
+    )
+    .is_err());
 }
 
 #[test]
@@ -142,9 +198,16 @@ fn versions_are_compared() {
         r#"{"version":"0.2.0","platforms":{"linux-x86_64":{"url":"u","signature":"s"}}}"#,
     )
     .unwrap();
-    let offers = |current, platform| compare(&manifest, current, platform, true).unwrap().update_available;
+    let offers = |current, platform| {
+        compare(&manifest, current, platform, true)
+            .unwrap()
+            .update_available
+    };
     assert!(offers("0.1.9", "linux-x86_64"));
     assert!(!offers("0.2.0", "linux-x86_64"));
     assert!(!offers("0.10.0", "linux-x86_64"));
-    assert!(!offers("0.1.0", "windows-x86_64"), "nothing to download for it");
+    assert!(
+        !offers("0.1.0", "windows-x86_64"),
+        "nothing to download for it"
+    );
 }
