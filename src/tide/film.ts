@@ -135,7 +135,8 @@ export class Film {
       if (!this.media || this.dropped) return;
       this.w = Math.max(1, this.media.width);
       this.h = Math.max(1, this.media.height);
-      await work(this.media);
+      // A phone can be too busy to read a picture. Ask again when it next comes into view.
+      await work(this.media).catch(() => void this.asked.delete(name));
     }, first);
   }
 
