@@ -17,6 +17,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.Size
 import android.util.Log
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
@@ -264,12 +265,17 @@ class Media3Transcoder(private val context: Context) {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, toUri(path))
+            // The gallery's own picture, asked for at most once, for a phone that hands back black.
+            val gallery by lazy { galleryPicture(toUri(path)) }
             return atSec.map { at ->
-                // Sound can outlast the picture, so step back if nothing is there.
-                val frame = sequenceOf(at, at - 1.5, 0.0).firstNotNullOfOrNull {
-                    val micros = (maxOf(0.0, it) * 1_000_000).toLong()
-                    retriever.getFrameAtTime(micros, MediaMetadataRetriever.OPTION_CLOSEST)
-                } ?: throw VideoException("That part of the video could not be read")
+                val read = readFrame(retriever, at)
+                val frame = if (read != null && !Pictures.isBlack(read)) read else {
+                    // A copy, because each picture is recycled once it is written.
+                    gallery?.takeIf { !Pictures.isBlack(it) }?.let { it.copy(Bitmap.Config.ARGB_8888, false) }
+                        ?.also { read?.recycle() }
+                        ?: read
+                        ?: throw VideoException("That part of the video could not be read")
+                }
                 val scale = when {
                     width != null -> width.toDouble() / frame.width
                     maxHeight != null -> minOf(1.0, maxHeight.toDouble() / frame.height)
@@ -296,6 +302,33 @@ class Media3Transcoder(private val context: Context) {
         } finally {
             retriever.release()
         }
+    }
+
+    /**
+     * The frame at [at] seconds. Some phones' decoders give nothing or plain black for an exact
+     * moment, so the nearest key frame is tried next, which needs no decoding up to it.
+     */
+    private fun readFrame(retriever: MediaMetadataRetriever, at: Double): Bitmap? {
+        var black: Bitmap? = null
+        // Sound can outlast the picture, so step back if nothing is there.
+        val tries = sequenceOf(
+            at to MediaMetadataRetriever.OPTION_CLOSEST,
+            at to MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            at - 1.5 to MediaMetadataRetriever.OPTION_CLOSEST,
+            0.0 to MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+        )
+        for ((seconds, option) in tries) {
+            val frame = retriever.getFrameAtTime((maxOf(0.0, seconds) * 1_000_000).toLong(), option) ?: continue
+            if (!Pictures.isBlack(frame)) return frame.also { black?.recycle() }
+            // A video may really be black there; keep one in case nothing better turns up.
+            if (black == null) black = frame else frame.recycle()
+        }
+        return black
+    }
+
+    private fun galleryPicture(uri: Uri): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || uri.scheme != "content") return null
+        return runCatching { context.contentResolver.loadThumbnail(uri, Size(1280, 1280), null).copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
     }
 
     /**

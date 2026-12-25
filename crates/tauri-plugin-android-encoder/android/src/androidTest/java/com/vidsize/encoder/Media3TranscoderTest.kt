@@ -1,5 +1,7 @@
 package com.vidsize.encoder
 
+import android.graphics.Color
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaCodecInfo.CodecProfileLevel
@@ -91,6 +93,14 @@ class Media3TranscoderTest {
         assertEquals(1, info.audioTracks)
         assertEquals(clip.length(), info.sizeBytes)
         assertFalse(info.isHdr)
+    }
+
+    @Test
+    fun aBlackPictureIsToldFromADarkOne() {
+        val picture = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        assertTrue(Pictures.isBlack(picture))
+        picture.eraseColor(Color.rgb(40, 30, 20))
+        assertFalse(Pictures.isBlack(picture))
     }
 
     @Test
