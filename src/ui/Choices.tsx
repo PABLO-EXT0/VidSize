@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useBack } from "../lib/back";
 import { bytes } from "../lib/format";
 import { MB } from "../lib/plan";
 import { tidyMb, usePress } from "../store/press";
@@ -82,6 +83,7 @@ export function Choices({
 function Bubble(props: { title: string; anchor: HTMLElement; onClose: () => void; children: ReactNode }) {
   const { anchor, onClose } = props;
   const box = useRef<HTMLDivElement>(null);
+  useBack(true, onClose);
   useLayoutEffect(() => {
     const el = box.current as HTMLDivElement;
     const word = anchor.getBoundingClientRect();

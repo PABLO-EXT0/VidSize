@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useBack } from "./lib/back";
 import { usePress, type View as Screen } from "./store/press";
 import { sound } from "./tide/sound";
 import { tank } from "./tide/tank";
@@ -28,6 +29,8 @@ export default function App() {
     return () => removeEventListener("keydown", back);
   }, []);
 
+  usePagesBack(view);
+
   const leaving = useLeaving(view);
   const page = (screen: Screen, off: boolean) =>
     screen !== "press" && (
@@ -55,6 +58,20 @@ export default function App() {
       </div>
     </div>
   );
+}
+
+/** Back returns to the page you were on before, and from the first one to the videos. */
+function usePagesBack(view: Screen): void {
+  // The pages passed through since the videos, the one showing last.
+  const [trail, set] = useState<Screen[]>([]);
+  const seen = trail.indexOf(view);
+  if (view === "press" ? trail.length > 0 : seen !== trail.length - 1 || seen < 0) {
+    set(view === "press" ? [] : seen < 0 ? [...trail, view] : trail.slice(0, seen + 1));
+  }
+  const back = () => usePress.getState().go(trail[trail.length - 2] ?? "press");
+  // One for each of the two pages there are besides the videos.
+  useBack(trail.length > 0, back);
+  useBack(trail.length > 1, back);
 }
 
 /** The screen that was just left, for as long as it takes to fade. */

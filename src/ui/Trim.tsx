@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { useBack } from "../lib/back";
 import { time } from "../lib/format";
 import { usePress, type Job } from "../store/press";
 import { filmOf, STRIP } from "../tide/film";
@@ -20,6 +21,7 @@ export function Trim({ job, onClose }: { job: Job; onClose: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const held = useRef<{ what: Hold; off: number } | null>(null);
   const drawnAt = useRef(0);
+  useBack(true, onClose);
 
   useEffect(() => {
     film.wakeStrip();
