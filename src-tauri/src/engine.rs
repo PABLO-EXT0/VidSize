@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use crate::models::{EnqueueRequest, Footage, HardwareCaps, PreviewFrames};
+use crate::models::{EnqueueRequest, Footage, HardwareCaps, PreviewClips};
 use crate::process;
-use vidsize_core::{JobOptions, MediaInfo};
+use vidsize_core::{Plan, JobOptions, MediaInfo};
 
 pub type Task<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -32,6 +32,18 @@ pub struct Finished {
 
 pub type OnProgress<'a> = &'a (dyn Fn(f64, Option<f64>) + Send + Sync);
 
+/// How much Compare plays.
+pub const PREVIEW_SEC: f64 = 5.0;
+pub const CANCELLED: &str = "Cancelled";
+
+/// Where the seconds Compare plays begin, and how many there are: around `at`,
+/// inside what is kept. A shorter video is played whole.
+pub fn segment(plan: &Plan, at: f64) -> (f64, f64) {
+    let length = PREVIEW_SEC.min(plan.duration_sec);
+    let start = (at - length / 2.0).clamp(plan.start_sec, plan.start_sec + (plan.duration_sec - length).max(0.0));
+    (start, length)
+}
+
 pub trait Engine: Send + Sync + 'static {
     fn caps(&self) -> Task<'_, HardwareCaps>;
     fn probe<'a>(&'a self, path: &'a str) -> Task<'a, Result<MediaInfo, String>>;
@@ -49,7 +61,15 @@ pub trait Engine: Send + Sync + 'static {
             Ok(Footage { fps: FPS, frames: self.frames(media, &at, height).await? })
         })
     }
-    fn preview<'a>(&'a self, media: &'a MediaInfo, options: &'a JobOptions, at: f64) -> Task<'a, Result<PreviewFrames, String>>;
+    /// A few seconds around `at`, shrunk for real, beside the same seconds of the original.
+    fn preview<'a>(
+        &'a self,
+        media: &'a MediaInfo,
+        options: &'a JobOptions,
+        at: f64,
+        control: &'a Control,
+        on_progress: OnProgress<'a>,
+    ) -> Task<'a, Result<PreviewClips, String>>;
     /// `on_progress` takes a fraction from 0 to 1 and the speed, if known.
     fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>>;
     /// Deletes a video the person has asked to be rid of, if it is still the size

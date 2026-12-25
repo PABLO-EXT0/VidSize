@@ -32,7 +32,15 @@ pub struct AppState {
     /// Pictures for the interface are made two at a time, so a long queue of
     /// thumbnails does not slow down the encoding.
     pub pictures: Semaphore,
+    /// Comparisons being made, by the name the interface gave each.
+    previews: std::sync::Mutex<std::collections::HashMap<String, Arc<engine::Control>>>,
     pub watch: Arc<folder::Watch>,
+}
+
+impl AppState {
+    fn previews(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Arc<engine::Control>>> {
+        self.previews.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 struct AppEvents(AppHandle);
@@ -103,7 +111,7 @@ pub fn run() {
 
             let events = Arc::new(AppEvents(app.handle().clone()));
             let runner = Runner::new(engine.clone(), events, history.clone(), settings.concurrency);
-            app.manage(AppState { engine, history, runner, pictures: Semaphore::new(2), watch: Default::default() });
+            app.manage(AppState { engine, history, runner, pictures: Semaphore::new(2), watch: Default::default(), previews: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -112,6 +120,7 @@ pub fn run() {
             commands::get_frames,
             commands::get_footage,
             commands::get_preview,
+            commands::cancel_preview,
             commands::enqueue_jobs,
             commands::pause_job,
             commands::resume_job,

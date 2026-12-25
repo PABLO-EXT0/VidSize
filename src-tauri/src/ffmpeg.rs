@@ -13,8 +13,8 @@ use vidsize_core::{
     MediaInfo, Note, Plan, Profile,
 };
 
-use crate::engine::{Control, Engine, Finished, OnProgress, Stop, Task};
-use crate::models::{EnqueueRequest, Footage, HardwareCaps, PreviewFrames};
+use crate::engine::{segment, CANCELLED, Control, Engine, Finished, OnProgress, Stop, Task};
+use crate::models::{EnqueueRequest, Footage, HardwareCaps, PreviewClips};
 use crate::process::command;
 
 const MISSING: &str = "VidSize's video tools are missing. Installing VidSize again puts them back.";
@@ -459,15 +459,36 @@ impl FfmpegEngine {
         Ok(Footage { fps: FPS, frames })
     }
 
-    async fn make_preview(&self, media: &MediaInfo, options: &JobOptions, at: f64) -> Result<PreviewFrames, String> {
+    /// Every frame of a stretch of a video, as data URLs.
+    async fn frames_of(&self, input: &[&str], stream: u32, filter: &str, control: &Control) -> Result<Vec<String>, String> {
+        let mut run = command(self.ffmpeg()?);
+        run.args(["-v", "error", "-nostdin"])
+            .args(input)
+            .args(["-map", &format!("0:{stream}"), "-vf", filter, "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"])
+            .kill_on_drop(true);
+        let out = tokio::select! {
+            out = run.output() => out.map_err(|e| e.to_string())?,
+            _ = control.cancelled() => return Err(CANCELLED.into()),
+        };
+        let frames: Vec<_> = split_jpegs(&out.stdout).map(data_url).collect();
+        if !out.status.success() || frames.is_empty() {
+            return Err("That part of the video could not be read".into());
+        }
+        Ok(frames)
+    }
+
+    async fn make_preview(
+        &self,
+        media: &MediaInfo,
+        options: &JobOptions,
+        at: f64,
+        control: &Control,
+        on_progress: OnProgress<'_>,
+    ) -> Result<PreviewClips, String> {
         let caps = self.caps().await.encoding;
         let the_plan = plan(media, options, &caps);
         let encoder = caps.pick(options.codec).ok_or("No encoder for that codec")?;
-        // Encode a moment around the frame, so the picture shown is one from the
-        // middle of the stream and not the extra-sharp first one.
-        let length = 1.5_f64.min(media.duration_sec);
-        let start = (at - 0.7).clamp(0.0, (media.duration_sec - length).max(0.0));
-        let into = (at - start).clamp(0.0, (length - 0.15).max(0.0));
+        let (start, length) = segment(&the_plan, at);
         let moment = JobOptions {
             trim_start_sec: Some(start),
             trim_end_sec: Some(start + length),
@@ -482,26 +503,33 @@ impl FfmpegEngine {
         sample_plan.is_trimmed = true;
         let scratch = Scratch::new()?;
         let sample = scratch.file("sample.mp4");
-        let mut done = Err(String::new());
+        // Shrinking is most of the wait. Reading the frames back is the rest.
+        let shrinking = |done: f64, speed: Option<f64>| on_progress(done * 0.85, speed);
+        let mut done = Err(Stop::Cancelled);
         for candidate in [Some(encoder), caps.software(options.codec)].into_iter().flatten() {
             let passes = build_passes(media, &moment, &sample_plan, &caps, candidate, the_plan.video_bps, &sample);
-            done = self.run(&passes[0]).await;
-            if done.is_ok() {
+            done = self.run_pass(&passes[0], &scratch.0, length, control, &shrinking).await;
+            if !matches!(done, Err(Stop::Failed(_))) {
                 break;
             }
         }
-        done.map_err(|e| explain(&e))?;
+        match done {
+            Ok(_) => {}
+            Err(Stop::Cancelled) => return Err(CANCELLED.into()),
+            Err(Stop::Failed(e)) => return Err(e),
+        }
+        on_progress(0.85, None);
 
-        let fps = if media.fps > 0.0 { media.fps } else { 30.0 };
-        let nth = (into * fps).floor() as u64;
-        // Both sides are shown at the size of the original, so shrinking to 1080p is visible.
+        let source_fps = if media.fps > 0.0 { media.fps } else { 30.0 };
+        let fps = source_fps.min(15.0);
+        // Both sides are shown at the same size, so shrinking to 1080p is visible.
         // The height is worked out once: the shrunken copy could round differently.
-        let width = (media.width.min(1600) / 2 * 2).max(2);
+        let width = (media.width.min(1280) / 2 * 2).max(2);
         let height = ((width as f64 * media.height as f64 / media.width.max(1) as f64 / 2.0).round() as u32 * 2).max(2);
         let view = |hdr: bool| {
             let tone = if hdr && caps.can_tonemap { format!("{TONEMAP},") } else { String::new() };
             // `fps` first, so both sides count frames the same way even if the source's vary.
-            format!("fps={fps},select='gte(n,{nth})',{tone}scale={width}:{height}:flags=bicubic,format=yuvj420p")
+            format!("fps={fps},{tone}scale={width}:{height}:flags=bicubic,format=yuvj420p")
         };
         let (from, len) = (format!("{start:.3}"), format!("{length:.3}"));
         let still_hdr = media.is_hdr && options.codec != Codec::H264;
@@ -509,10 +537,15 @@ impl FfmpegEngine {
         let source = ["-ss", &from, "-t", &len, "-i", &media.path];
         let pressed = ["-i", &sample];
         let (before, after) = tokio::join!(
-            self.picture(&source, media.video_stream, &before_filter),
-            self.picture(&pressed, 0, &after_filter),
+            self.frames_of(&source, media.video_stream, &before_filter, control),
+            self.frames_of(&pressed, 0, &after_filter, control),
         );
-        Ok(PreviewFrames { before: before?, after: after? })
+        let (mut before, mut after) = (before?, after?);
+        let count = before.len().min(after.len());
+        before.truncate(count);
+        after.truncate(count);
+        on_progress(1.0, None);
+        Ok(PreviewClips { fps, before, after })
     }
 }
 
@@ -555,8 +588,15 @@ impl Engine for FfmpegEngine {
         Box::pin(self.moving(media, from, height))
     }
 
-    fn preview<'a>(&'a self, media: &'a MediaInfo, options: &'a JobOptions, at: f64) -> Task<'a, Result<PreviewFrames, String>> {
-        Box::pin(self.make_preview(media, options, at))
+    fn preview<'a>(
+        &'a self,
+        media: &'a MediaInfo,
+        options: &'a JobOptions,
+        at: f64,
+        control: &'a Control,
+        on_progress: OnProgress<'a>,
+    ) -> Task<'a, Result<PreviewClips, String>> {
+        Box::pin(self.make_preview(media, options, at, control, on_progress))
     }
 
     fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>> {

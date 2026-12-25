@@ -88,10 +88,12 @@ pub struct Footage {
     pub frames: Vec<String>,
 }
 
+/// The same few seconds before and after, frame for frame, as data URLs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PreviewFrames {
-    pub before: String,
-    pub after: String,
+pub struct PreviewClips {
+    pub fps: f64,
+    pub before: Vec<String>,
+    pub after: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

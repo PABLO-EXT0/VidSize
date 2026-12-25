@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tokio::sync::Semaphore;
 use vidsize_core::{JobOptions, MediaInfo};
 
 use crate::models::{
     AppSettings, EnqueueRequest, FolderFile, FolderScan, Footage, HardwareCaps, HistoryRecord, LifetimeStats,
-    PreviewFrames, ProbeResult, UpdateInfo,
+    PreviewClips, ProbeResult, UpdateInfo,
 };
+use crate::engine::{Control, CANCELLED};
 use crate::{mover, updater, AppState};
 
 const VIDEO_EXTENSIONS: &[&str] = &[
@@ -145,15 +147,37 @@ pub async fn get_footage(
     state.engine.footage(&media, from, height.clamp(60, 1080)).await
 }
 
+/// `ticket` names this comparison, so that it can be called off.
 #[tauri::command]
 pub async fn get_preview(
     state: State<'_, AppState>,
     media: MediaInfo,
     options: JobOptions,
     at: f64,
-) -> Result<PreviewFrames, String> {
+    ticket: String,
+    on_progress: Channel<f64>,
+) -> Result<PreviewClips, String> {
+    let control = Arc::new(Control::default());
+    state.previews().insert(ticket.clone(), control.clone());
     let _slot = state.pictures.acquire().await;
-    state.engine.preview(&media, &options, at).await
+    let report = |done: f64, _: Option<f64>| {
+        let _ = on_progress.send(done);
+    };
+    let made = if control.is_cancelled() {
+        Err(CANCELLED.to_string())
+    } else {
+        state.engine.preview(&media, &options, at, &control, &report).await
+    };
+    state.previews().remove(&ticket);
+    made
+}
+
+#[tauri::command]
+pub async fn cancel_preview(state: State<'_, AppState>, ticket: String) -> Result<(), String> {
+    if let Some(control) = state.previews().get(&ticket) {
+        control.cancel();
+    }
+    Ok(())
 }
 
 /// Adds jobs to the queue, which starts on its own.

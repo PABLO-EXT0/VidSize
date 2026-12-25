@@ -13,7 +13,7 @@ import type {
   JobStatusEvent,
   LifetimeStats,
   MediaInfo,
-  PreviewFrames,
+  PreviewClips,
   ProbeResult,
   UpdateInfo,
 } from "../types/vidsize";
@@ -43,7 +43,14 @@ export interface Api {
   frames(media: MediaInfo, at: number[], height: number): Promise<string[]>;
   /** A few moving seconds, starting there. */
   footage(media: MediaInfo, from: number, height: number): Promise<Footage>;
-  preview(media: MediaInfo, options: JobOptions, at: number): Promise<PreviewFrames>;
+  preview(
+    media: MediaInfo,
+    options: JobOptions,
+    at: number,
+    ticket: string,
+    onProgress: (share: number) => void,
+  ): Promise<PreviewClips>;
+  cancelPreview(ticket: string): Promise<void>;
   enqueue(jobs: EnqueueRequest[]): Promise<void>;
   pause(id: string): Promise<void>;
   resume(id: string): Promise<void>;
@@ -72,7 +79,7 @@ const VIDEO_EXTENSIONS = [
 ];
 
 async function tauriApi(): Promise<Api> {
-  const [{ invoke }, { listen }, { getCurrentWebview }, { getCurrentWindow }, { getVersion }, { confirm, open }, { openUrl }] = await Promise.all([
+  const [{ invoke, Channel }, { listen }, { getCurrentWebview }, { getCurrentWindow }, { getVersion }, { confirm, open }, { openUrl }] = await Promise.all([
     import("@tauri-apps/api/core"),
     import("@tauri-apps/api/event"),
     import("@tauri-apps/api/webview"),
@@ -90,7 +97,12 @@ async function tauriApi(): Promise<Api> {
     moveToOutput: (path, size) => invoke("move_to_output", { path, size }),
     frames: (media, at, height) => invoke("get_frames", { media, at, height }),
     footage: (media, from, height) => invoke("get_footage", { media, from, height }),
-    preview: (media, options, at) => invoke("get_preview", { media, options, at }),
+    preview: (media, options, at, ticket, progress) => {
+      const onProgress = new Channel<number>();
+      onProgress.onmessage = progress;
+      return invoke("get_preview", { media, options, at, ticket, onProgress });
+    },
+    cancelPreview: (ticket) => invoke("cancel_preview", { ticket }),
     enqueue: (jobs) => invoke("enqueue_jobs", { jobs }),
     pause: (jobId) => invoke("pause_job", { jobId }),
     resume: (jobId) => invoke("resume_job", { jobId }),

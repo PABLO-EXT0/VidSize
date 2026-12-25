@@ -2,6 +2,7 @@
 
 mod common;
 
+use vidsize_lib::engine::Control;
 use std::path::Path;
 
 use common::*;
@@ -234,14 +235,22 @@ async fn frames_and_preview_are_jpegs_of_the_same_moment() {
     assert!(likeness(&first.0, &last.0) < 0.99, "the footage does not move");
 
     let options = JobOptions { downscale_1080: true, ..options(Codec::Hevc) };
-    let shots = engine().preview(&info, &options, 1.5).await.unwrap();
-    let before = save(&shots.before, "before.jpg");
-    let after = save(&shots.after, "after.jpg");
+    let control = Control::default();
+    let engine = engine();
+    let clips = engine.preview(&info, &options, 1.5, &control, &|_, _| {}).await.unwrap();
+    // Shorter than five seconds, so all three of them, frame for frame.
+    assert_eq!(clips.before.len(), clips.after.len());
+    assert!((44..=46).contains(&clips.before.len()), "{} frames", clips.before.len());
+    let before = save(&clips.before[10], "before.jpg");
+    let after = save(&clips.after[10], "after.jpg");
     assert_eq!((before.1, before.2), (after.1, after.2));
-    let later = engine().preview(&info, &options, 2.2).await.unwrap();
-    let elsewhere = save(&later.after, "later.jpg");
+    let elsewhere = save(&clips.after[35], "later.jpg");
     let (same, other) = (likeness(&before.0, &after.0), likeness(&before.0, &elsewhere.0));
     assert!(same > other + 0.02, "same moment {same}, another moment {other}");
+
+    control.cancel();
+    let stopped = engine.preview(&info, &options, 1.5, &control, &|_, _| {}).await;
+    assert_eq!(stopped.unwrap_err(), "Cancelled");
 }
 
 #[tokio::test]

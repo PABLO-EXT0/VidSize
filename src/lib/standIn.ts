@@ -97,6 +97,7 @@ export function standIn(): Api {
       deleted_original: false,
       ...more,
     });
+  const calledOff = new Set<string>();
   return {
     caps: async () => caps,
     version: async () => "0.0.0",
@@ -111,10 +112,16 @@ export function standIn(): Api {
       fps: 12,
       frames: Array.from({ length: 48 }, (_, i) => paint(media, from + i / 12, height, 0.8)),
     }),
-    preview: async (media, _, at) => {
-      await wait(600);
-      return { before: paint(media, at, 720), after: paint(media, at, 720, 0.1) };
+    preview: async (media, _, at, ticket, progress) => {
+      for (let i = 1; i <= 8; i++) {
+        await wait(150);
+        if (calledOff.has(ticket)) throw "Cancelled";
+        progress(i / 8);
+      }
+      const clip = (rough: number) => Array.from({ length: 60 }, (_, i) => paint(media, at + i / 12, 720, rough));
+      return { fps: 12, before: clip(0.9), after: clip(0.1) };
     },
+    cancelPreview: async (ticket) => void calledOff.add(ticket),
     enqueue: async (jobs) => {
       for (const { id, media, options } of jobs) {
         running.set(id, "on");

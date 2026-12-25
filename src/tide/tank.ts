@@ -720,6 +720,10 @@ class Tank {
     x.jump(this.size.W * 0.9);
     k.to = 1;
   }
+  /** The next frame of each. The waterline stays where it is. */
+  playPair(before: HTMLCanvasElement, after: HTMLCanvasElement): void {
+    this.stage.pairUp(before, after);
+  }
   scrub(share: number | null): void {
     this.stage.scrub = share;
   }

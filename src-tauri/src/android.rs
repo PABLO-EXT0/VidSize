@@ -15,8 +15,8 @@ use vidsize_core::{
     AudioMode, Codec, EncoderCaps, JobOptions, MediaInfo, Plan, Profile,
 };
 
-use crate::engine::{Control, Engine, Finished, OnProgress, Stop, Task};
-use crate::models::{EnqueueRequest, HardwareCaps, PreviewFrames};
+use crate::engine::{segment, CANCELLED, Control, Engine, Finished, OnProgress, Stop, Task};
+use crate::models::{EnqueueRequest, HardwareCaps, PreviewClips};
 
 const TOO_SMALL: &str = "This clip cannot be made that small. Try a bigger size, a shorter clip or no sound.";
 
@@ -279,42 +279,70 @@ impl AndroidEngine {
         })
     }
 
-    async fn make_preview(&self, media: &MediaInfo, options: &JobOptions, at: f64) -> Result<PreviewFrames, String> {
+    async fn make_preview(
+        &self,
+        media: &MediaInfo,
+        options: &JobOptions,
+        at: f64,
+        control: &Control,
+        on_progress: OnProgress<'_>,
+    ) -> Result<PreviewClips, String> {
+        const FPS: f64 = 10.0;
+        /// Frames asked of the phone at a time, so a cancel does not wait for them all.
+        const BATCH: usize = 10;
+        let said = |stop: Stop| match stop {
+            Stop::Cancelled => CANCELLED.to_string(),
+            Stop::Failed(e) => e,
+        };
         let caps = self.caps().await.encoding;
         let the_plan = plan(media, options, &caps);
         if caps.pick(options.codec).is_none() {
             return Err("No encoder for that codec".into());
         }
-        // Encode a moment around the frame, so the picture shown is one from the
-        // middle of the stream and not the extra-sharp first one.
-        let length = 1.5_f64.min(media.duration_sec);
-        let start = (at - 0.7).clamp(0.0, (media.duration_sec - length).max(0.0));
-        let into = (at - start).clamp(0.0, (length - 0.15).max(0.0));
+        let (start, length) = segment(&the_plan, at);
 
         let sample = self.scratch()?;
         let mut moment = request(media, options, &the_plan, &caps, the_plan.video_bps, sample.path());
         moment.start_sec = Some(start);
         moment.end_sec = Some(start + length);
         moment.audio = "mute".into();
-        self.plugin().compress_video(moment).await.map_err(|e| e.to_string())?;
+        let shrinking = |done: f64, speed: Option<f64>| on_progress(done * 0.6, speed);
+        self.compress(moment, control, &shrinking).await.map_err(said)?;
 
-        // Both sides are shown at the size of the original, so shrinking to 1080p is visible.
+        // Both sides are shown at the same size, so shrinking to 1080p is visible.
         // The height is worked out once: the shrunken copy could round differently.
-        let width = (media.width.min(1600) / 2 * 2).max(2);
+        let width = (media.width.min(960) / 2 * 2).max(2);
         let height = ((f64::from(width) * f64::from(media.height) / f64::from(media.width.max(1)) / 2.0).round() as u32 * 2).max(2);
-        let shot = |path: String, at: f64| ExtractFramesRequest {
+        let shots = |path: String, at_sec: Vec<f64>| ExtractFramesRequest {
             path,
-            at_sec: vec![at],
+            at_sec,
             width: Some(width),
             height: Some(height),
             max_height: None,
         };
-        let (before, after) = tokio::join!(
-            self.pictures(shot(media.path.clone(), start + into)),
-            self.pictures(shot(sample.path(), into)),
-        );
-        let first = |list: Vec<String>| list.into_iter().next().ok_or("That part of the video could not be read");
-        Ok(PreviewFrames { before: first(before?)?, after: first(after?)? })
+        // The last moment of a file has no frame of its own.
+        let times: Vec<f64> = (0..).map(|i| f64::from(i) / FPS).take_while(|t| *t < length - 0.05).collect();
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for batch in times.chunks(BATCH) {
+            if control.is_cancelled() {
+                return Err(CANCELLED.into());
+            }
+            let original = batch.iter().map(|t| start + t).collect();
+            let (a, b) = tokio::join!(
+                self.pictures(shots(media.path.clone(), original)),
+                self.pictures(shots(sample.path(), batch.to_vec())),
+            );
+            before.extend(a?);
+            after.extend(b?);
+            on_progress(0.6 + 0.4 * before.len() as f64 / times.len() as f64, None);
+        }
+        let count = before.len().min(after.len());
+        if count == 0 {
+            return Err("That part of the video could not be read".into());
+        }
+        before.truncate(count);
+        after.truncate(count);
+        Ok(PreviewClips { fps: FPS, before, after })
     }
 }
 
@@ -343,8 +371,15 @@ impl Engine for AndroidEngine {
         Box::pin(self.pictures(request))
     }
 
-    fn preview<'a>(&'a self, media: &'a MediaInfo, options: &'a JobOptions, at: f64) -> Task<'a, Result<PreviewFrames, String>> {
-        Box::pin(self.make_preview(media, options, at))
+    fn preview<'a>(
+        &'a self,
+        media: &'a MediaInfo,
+        options: &'a JobOptions,
+        at: f64,
+        control: &'a Control,
+        on_progress: OnProgress<'a>,
+    ) -> Task<'a, Result<PreviewClips, String>> {
+        Box::pin(self.make_preview(media, options, at, control, on_progress))
     }
 
     fn encode<'a>(&'a self, job: &'a EnqueueRequest, control: &'a Control, on_progress: OnProgress<'a>) -> Task<'a, Result<Finished, Stop>> {

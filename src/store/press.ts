@@ -14,7 +14,7 @@ import type {
   LifetimeStats,
   MediaInfo,
   Plan,
-  PreviewFrames,
+  PreviewClips,
   UpdateInfo,
 } from "../types/vidsize";
 
@@ -116,7 +116,8 @@ interface State {
   /** Moves the original, unshrunk, into the "Save to" folder and takes it off the list. */
   moveToOutput(id: string): Promise<void>;
   clearDone(): void;
-  preview(id: string): Promise<PreviewFrames>;
+  /** Makes the seconds Compare plays. Call `stop` to give up on them. */
+  preview(id: string, onProgress: (share: number) => void): { clips: Promise<PreviewClips>; stop: () => void };
   showFile(path: string): Promise<void>;
   clearHistory(): Promise<void>;
   saveSettings(patch: Partial<AppSettings>): Promise<void>;
@@ -604,11 +605,17 @@ export const usePress = create<State>((set, get) => {
       for (const j of get().jobs) if (j.state === "success") get().remove(j.id);
     },
 
-    preview: async (id) => {
+    preview: (id, onProgress) => {
+      const ticket = crypto.randomUUID();
       const job = find(id);
-      if (!job) throw new Error("That video is gone");
-      const p = planOf(job, get().caps);
-      return (await api()).preview(job.media, job.options, p.start_sec + p.duration_sec * POSTER_AT);
+      const clips = (async () => {
+        if (!job) throw new Error("That video is gone");
+        const p = planOf(job, get().caps);
+        const at = p.start_sec + p.duration_sec * POSTER_AT;
+        return (await api()).preview(job.media, job.options, at, ticket, onProgress);
+      })();
+      const stop = () => void api().then((a) => a.cancelPreview(ticket)).catch(() => {});
+      return { clips, stop };
     },
     showFile: async (path) => {
       await (await api()).showFile(path).catch((e) => get().say(reason(e), true));
