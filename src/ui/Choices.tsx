@@ -26,6 +26,7 @@ export function Choices({
 }) {
   const { setOptions } = usePress.getState();
   const { options } = v.job;
+  const usual = usePress((s) => s.settings.default_codec);
   switch (open) {
     case "size":
       return (
@@ -40,7 +41,11 @@ export function Choices({
           anchor={anchor}
           onClose={onClose}
           value={options.codec}
-          list={(Object.keys(CODECS) as Codec[]).map((c) => ({ value: c, ...CODECS[c] }))}
+          list={(Object.keys(CODECS) as Codec[]).map((c) => ({
+            value: c,
+            ...CODECS[c],
+            hint: c === usual ? `${CODECS[c].hint} · your default` : CODECS[c].hint,
+          }))}
           onPick={(codec) => setOptions(v.id, { codec })}
         />
       );

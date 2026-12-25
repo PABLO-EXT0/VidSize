@@ -961,6 +961,8 @@ nav {
   position: fixed;
   left: 0;
   top: 0;
+  /* It sits inside #press, which lets the pointer through to the water. */
+  pointer-events: auto;
   width: 332px;
   max-width: calc(100vw - 24px);
   padding: 12px;
