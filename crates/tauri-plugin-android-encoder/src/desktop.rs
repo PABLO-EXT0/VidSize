@@ -4,6 +4,8 @@ use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::models::{
+    AudioClipRequest,
+    AudioClipResponse,
     CancelCompressionRequest,
     CompressVideoRequest,
     CompressVideoResponse,
@@ -37,6 +39,10 @@ impl<R: Runtime> AndroidEncoder<R> {
     }
 
     pub async fn probe_video(&self, _payload: ProbeVideoRequest) -> Result<VideoMetadata> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub async fn audio_clip(&self, _payload: AudioClipRequest) -> Result<AudioClipResponse> {
         Err(Error::UnsupportedPlatform)
     }
 

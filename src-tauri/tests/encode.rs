@@ -272,3 +272,19 @@ async fn a_folder_is_searched_and_one_bad_file_does_not_stop_the_rest() {
     let odd = files.iter().find(|f| f.contains("ird")).unwrap();
     press(Path::new(odd), options(Codec::H264)).await;
 }
+
+#[tokio::test]
+async fn compare_has_sound_to_hear_on_both_sides() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("loud.mp4");
+    ffmpeg(&[
+        "-f", "lavfi", "-i", "testsrc2=s=320x240:r=15:d=2", "-f", "lavfi", "-i", "sine=d=2", "-ac", "2", "-c:v", "libx264",
+        "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", text(&source),
+    ]);
+    let info = media(&source).await;
+    let options = JobOptions { audio_mode: vidsize_core::AudioMode::Compress, ..options(Codec::Hevc) };
+    let clips = engine().preview(&info, &options, 1.0, &Control::default(), &|_, _| {}).await.unwrap();
+    for sound in [clips.sound_before, clips.sound_after] {
+        assert!(sound.expect("a sound").starts_with("data:audio/wav;base64,"));
+    }
+}

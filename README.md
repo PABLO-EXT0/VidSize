@@ -6,7 +6,7 @@ Smart cross-platform video compressor for **Linux**, **Windows**, and **Android*
 
 - **Smart Quality Guard**: Probes source codec, bitrate, resolution, and HDR/10-bit flags before encoding. Enforces a minimum bits-per-pixel (BPP) quality floor, suggests 4K → 1080p downscaling when aggressive profiles risk blocking, and warns/auto-skips already tightly compressed clips.
 - **Compression Profiles**: `Large` (archival crisp), `Medium` (smart balanced), `Small` (compact share), and `Target MB` (2-pass VBR).
-- **Codec & Audio Controls**: H.265 (HEVC) default with 1-click H.264 (universal) and AV1 (max shrink) overrides, audio `Keep / Compress / Mute`, and optional clip trim.
+- **Codec & Audio Controls**: H.265 (HEVC) default with 1-click H.264 (universal) and AV1 (max shrink) overrides, sound that is heavy made lighter by itself (AAC, 128 kbps stereo, 80 mono), or `Keep / Mute`, and optional clip trim.
 - **Hardware Acceleration**:
   - **Desktop**: The Linux and Windows release builds include FFmpeg 8.1 (installed as `vidsize-ffmpeg`/`vidsize-ffprobe`), with auto-detected `NVENC`, `VAAPI`, `QSV`, `AMF`, and CPU fallback.
   - **Android**: Native Kotlin AndroidX `Media3 Transformer` / `MediaCodec` hardware encoder plugin.

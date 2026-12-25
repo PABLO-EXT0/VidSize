@@ -9,7 +9,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::{Mutex, OnceCell};
 use vidsize_core::{
-    args::TONEMAP, build_passes, output_file_name, parse_ffprobe_json, plan, plan::MB, Codec, EncoderCaps, JobOptions,
+    args::{audio_args, TONEMAP}, build_passes, output_file_name, parse_ffprobe_json, plan, plan::{copies_audio, MB}, Codec, EncoderCaps, JobOptions,
     MediaInfo, Note, Plan, Profile,
 };
 
@@ -477,6 +477,58 @@ impl FfmpegEngine {
         Ok(frames)
     }
 
+    /// The sound of one stretch of `input`, as a WAV any webview can play.
+    async fn wav(&self, input: &[&str], out: &str, control: &Control) -> Option<String> {
+        let mut args = input.to_vec();
+        args.extend(["-map", "0:a:0", "-ac", "2", "-c:a", "pcm_s16le", out]);
+        self.quietly(&args, control).await?;
+        let bytes = tokio::fs::read(out).await.ok()?;
+        Some(format!("data:audio/wav;base64,{}", STANDARD.encode(bytes)))
+    }
+
+    async fn quietly(&self, args: &[&str], control: &Control) -> Option<()> {
+        let mut run = command(self.ffmpeg().ok()?);
+        run.args(["-v", "error", "-nostdin", "-y"]).args(args).kill_on_drop(true);
+        tokio::select! {
+            out = run.output() => out.ok()?.status.success().then_some(()),
+            _ = control.cancelled() => None,
+        }
+    }
+
+    /// The sound before and after. A side that cannot be read is left out, and
+    /// the picture is still shown.
+    async fn sounds(
+        &self,
+        media: &MediaInfo,
+        options: &JobOptions,
+        the_plan: &Plan,
+        stretch: [&str; 2],
+        scratch: &Scratch,
+        control: &Control,
+    ) -> (Option<String>, Option<String>) {
+        if !media.has_audio {
+            return (None, None);
+        }
+        let source = ["-ss", stretch[0], "-t", stretch[1], "-i", &media.path];
+        let before = self.wav(&source, &scratch.file("before.wav"), control).await;
+        if options.audio_mode == vidsize_core::AudioMode::Mute {
+            return (before, None);
+        }
+        if copies_audio(media, options.audio_mode) {
+            return (before.clone(), before);
+        }
+        let encoded = scratch.file("sound.m4a");
+        let codec = audio_args(media, options, the_plan);
+        let mut args = source.to_vec();
+        args.extend(codec.iter().map(String::as_str));
+        args.push(&encoded);
+        let after = match self.quietly(&args, control).await {
+            Some(()) => self.wav(&["-i", &encoded], &scratch.file("after.wav"), control).await,
+            None => None,
+        };
+        (before, after)
+    }
+
     async fn make_preview(
         &self,
         media: &MediaInfo,
@@ -544,8 +596,12 @@ impl FfmpegEngine {
         let count = before.len().min(after.len());
         before.truncate(count);
         after.truncate(count);
+        let (sound_before, sound_after) = self.sounds(media, options, &the_plan, [&from, &len], &scratch, control).await;
+        if control.is_cancelled() {
+            return Err(CANCELLED.into());
+        }
         on_progress(1.0, None);
-        Ok(PreviewClips { fps, before, after })
+        Ok(PreviewClips { fps, before, after, sound_before, sound_after })
     }
 }
 

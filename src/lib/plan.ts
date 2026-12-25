@@ -5,7 +5,9 @@ import type { AudioMode, Codec, EncoderCaps, JobOptions, MediaInfo, Note, Plan, 
 export const MB = 1024 * 1024;
 const TARGET_SHARE = 0.985;
 const MIN_VIDEO_BPS = 100_000;
-const COMPRESSED_AUDIO_BPS = 128_000;
+const STEREO_AUDIO_BPS = 128_000;
+const MONO_AUDIO_BPS = 80_000;
+const HEAVY_SOUND = 1.25;
 const ASSUMED_AUDIO_BPS = 192_000;
 export const MIN_TRIM_SEC = 0.5;
 
@@ -44,11 +46,18 @@ const canCopyAudio = (codec: string | null) =>
 
 const sourceAudioBps = (media: MediaInfo) => (media.has_audio ? media.audio_bitrate_bps || ASSUMED_AUDIO_BPS : 0);
 
+function copiesAudio(media: MediaInfo, mode: AudioMode): boolean {
+  const target = media.audio_channels === 1 ? MONO_AUDIO_BPS : STEREO_AUDIO_BPS;
+  const heavy = media.audio_channels <= 2 && (media.audio_bitrate_bps ?? 0) > target * HEAVY_SOUND;
+  return canCopyAudio(media.audio_codec) && (mode === "keep" || (mode === "compress" && !heavy));
+}
+
 function audioBps(media: MediaInfo, mode: AudioMode): number {
   if (!media.has_audio || mode === "mute") return 0;
   const source = sourceAudioBps(media);
-  if (mode === "compress") return Math.min(source, COMPRESSED_AUDIO_BPS);
-  return canCopyAudio(media.audio_codec) ? source : Math.min(source, ASSUMED_AUDIO_BPS);
+  if (copiesAudio(media, mode)) return source;
+  const target = media.audio_channels === 1 ? MONO_AUDIO_BPS : STEREO_AUDIO_BPS;
+  return Math.min(source, mode === "compress" ? target : ASSUMED_AUDIO_BPS);
 }
 
 function detailRate(width: number, height: number, rate: number): number {

@@ -38,6 +38,13 @@ class ProbeVideoArgs {
 }
 
 @InvokeArg
+class AudioClipArgs {
+    lateinit var path: String
+    var startSec: Double = 0.0
+    var endSec: Double = 0.0
+}
+
+@InvokeArg
 class ExtractFramesArgs {
     lateinit var path: String
     lateinit var atSec: DoubleArray
@@ -232,6 +239,15 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
                 put("audioTracks", info.audioTracks)
                 put("subtitleTracks", info.subtitleTracks)
             }
+        }
+    }
+
+    @Command
+    fun audioClip(invoke: Invoke) {
+        val args = invoke.parseArgs(AudioClipArgs::class.java)
+        inBackground(invoke) {
+            val data = transcoder.audioClip(args.path, args.startSec, args.endSec)
+            JSObject().apply { data?.let { put("data", it) } }
         }
     }
 

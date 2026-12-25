@@ -13,7 +13,7 @@ export const CODECS: Record<Codec, { name: string; hint: string; about: string }
   h264: { name: "H.264", hint: "Plays anywhere", about: "Bigger files, but old TVs and browsers can open them." },
   av1: { name: "AV1", hint: "Smallest", about: "The smallest files. Slow without a recent graphics card." },
 };
-export const SOUND: Record<AudioMode, string> = { keep: "Keep", compress: "Smaller", mute: "None" };
+export const SOUND: Record<AudioMode, string> = { keep: "Keep", compress: "Lighter", mute: "None" };
 
 const NOTES: Record<Note, string | null> = {
   no_encoder: null,

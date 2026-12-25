@@ -1,6 +1,6 @@
 //! The FFmpeg command lines. Each pass is a full argument list; the runner adds nothing.
 
-use crate::plan::{can_copy_audio, Plan};
+use crate::plan::{copies_audio, Plan};
 use crate::types::{is_software, AudioMode, Codec, EncoderCaps, JobOptions, MediaInfo, Profile};
 
 /// Turns HDR into ordinary colour for H.264, which has no HDR that players agree on.
@@ -140,14 +140,14 @@ fn pass_args(encoder: &str, pass: u8) -> Vec<String> {
     args
 }
 
-fn audio_args(media: &MediaInfo, options: &JobOptions, plan: &Plan) -> Vec<String> {
+pub fn audio_args(media: &MediaInfo, options: &JobOptions, plan: &Plan) -> Vec<String> {
     let mut args = Vec::new();
     if !media.has_audio || options.audio_mode == AudioMode::Mute {
         push(&mut args, &["-an"]);
         return args;
     }
     push(&mut args, &["-map", "0:a:0"]);
-    if options.audio_mode == AudioMode::Keep && can_copy_audio(media.audio_codec.as_deref()) {
+    if copies_audio(media, options.audio_mode) {
         push(&mut args, &["-c:a", "copy"]);
     } else {
         push(&mut args, &["-c:a", "aac", "-b:a", &plan.audio_bps.max(32_000).to_string()]);

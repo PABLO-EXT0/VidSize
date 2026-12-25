@@ -55,6 +55,19 @@ pub struct VideoMetadata {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AudioClipRequest {
+    pub path: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AudioClipResponse {
+    pub data: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExtractFramesRequest {
     pub path: String,
     pub at_sec: Vec<f64>,
