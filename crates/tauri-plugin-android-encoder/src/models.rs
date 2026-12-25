@@ -175,6 +175,28 @@ pub struct SupportedEncoder {
     pub is_hardware: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SendVideosRequest {
+    /// `boxcar`, `sleeve` or `locked`.
+    pub app: String,
+    pub paths: Vec<String>,
+}
+
+/// What became of a send, to the interface as it is.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SendVideosResponse {
+    /// False when the app that would take them is not here, or is too old.
+    pub installed: bool,
+    pub sent: u32,
+    /// Videos that are no longer where they were.
+    pub gone: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OpenOrbitResponse {
+    pub opened: bool,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SharedResponse {
     pub paths: Vec<String>,

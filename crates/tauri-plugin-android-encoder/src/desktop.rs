@@ -17,10 +17,13 @@ use crate::models::{
     InstallVerifiedApkRequest,
     InstallVerifiedApkResponse,
     KeepAwakeRequest,
+    OpenOrbitResponse,
     OpenVideoRequest,
     ProbeVideoRequest,
     PublishVideoRequest,
     PublishVideoResponse,
+    SendVideosRequest,
+    SendVideosResponse,
     SharedResponse,
     SupportedEncodersResponse,
     VideoMetadata, Error, Result,
@@ -75,6 +78,14 @@ impl<R: Runtime> AndroidEncoder<R> {
     }
 
     pub async fn keep_awake(&self, _payload: KeepAwakeRequest) -> Result<()> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub async fn send_videos(&self, _payload: SendVideosRequest) -> Result<SendVideosResponse> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub async fn open_orbit(&self) -> Result<OpenOrbitResponse> {
         Err(Error::UnsupportedPlatform)
     }
 

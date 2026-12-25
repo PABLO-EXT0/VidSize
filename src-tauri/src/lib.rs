@@ -4,6 +4,7 @@ pub mod commands;
 pub mod engine;
 pub mod ffmpeg;
 pub mod folder;
+pub mod handoff;
 pub mod history;
 pub mod models;
 pub mod mover;
@@ -35,6 +36,8 @@ pub struct AppState {
     /// Comparisons being made, by the name the interface gave each.
     previews: std::sync::Mutex<std::collections::HashMap<String, Arc<engine::Control>>>,
     pub watch: Arc<folder::Watch>,
+    /// Videos VidSize was started with, until the interface takes them. Phones hold theirs in the plugin.
+    pub shared: std::sync::Mutex<Vec<String>>,
 }
 
 impl AppState {
@@ -87,7 +90,20 @@ fn done_message(finished: usize, failed: usize, saved_bytes: i64) -> String {
 pub fn run() {
     let _ = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).try_init();
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First, so a second start ends before it opens anything of its own.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        if let Some(state) = app.try_state::<AppState>() {
+            state.shared.lock().unwrap().extend(handoff::files(args, std::path::Path::new(&cwd)));
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+        let _ = app.emit("shared", ());
+    }));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -111,7 +127,26 @@ pub fn run() {
 
             let events = Arc::new(AppEvents(app.handle().clone()));
             let runner = Runner::new(engine.clone(), events, history.clone(), settings.concurrency);
-            app.manage(AppState { engine, history, runner, pictures: Semaphore::new(2), watch: Default::default(), previews: Default::default() });
+            #[cfg(desktop)]
+            if let Err(e) = app.path().data_dir().map_err(std::io::Error::other).and_then(|d| handoff::announce(&d)) {
+                tracing::warn!("other apps will not find VidSize: {e}");
+            }
+            #[cfg(desktop)]
+            let shared = {
+                let args = std::env::args_os().map(|a| a.to_string_lossy().into_owned());
+                handoff::files(args, &std::env::current_dir().unwrap_or_default())
+            };
+            #[cfg(mobile)]
+            let shared = Vec::new();
+            app.manage(AppState {
+                engine,
+                history,
+                runner,
+                pictures: Semaphore::new(2),
+                watch: Default::default(),
+                previews: Default::default(),
+                shared: std::sync::Mutex::new(shared),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -140,6 +175,8 @@ pub fn run() {
             commands::set_done_with,
             commands::move_to_output,
             commands::take_shared,
+            commands::send_videos,
+            commands::get_app,
         ])
         .build(tauri::generate_context!())
         .expect("VidSize could not start")

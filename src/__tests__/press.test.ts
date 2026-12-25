@@ -406,3 +406,16 @@ it("deletes an original only when told to, and not if the system is told no", as
   await s().deleteOriginal(job().id);
   expect(job().output?.deletedOriginal).toBe(true);
 });
+
+describe("handing videos to another app", () => {
+  it("says what went, and what was no longer there", async () => {
+    fake.sendVideos = vi.fn(async () => ({ installed: true, sent: 2, gone: 1 }));
+    expect(await s().send("boxcar", ["/v/a.mp4", "/v/b.mp4", "/v/c.mp4"])).toBe(true);
+    expect(s().toast).toMatchObject({ bad: true, text: "Sent 2 videos to Boxcar. 1 is no longer where it was." });
+  });
+  it("leaves it to the caller to offer an app that is not there", async () => {
+    fake.sendVideos = async () => ({ installed: false, sent: 0, gone: 0 });
+    expect(await s().send("locked", ["content://media/1"])).toBe(false);
+    expect(s().toast).toBeNull();
+  });
+});

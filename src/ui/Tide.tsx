@@ -8,6 +8,7 @@ import { Choices, type Open } from "./Choices";
 import { Compare } from "./Compare";
 import { Big, Dialog, PHONE, useMedia, Word } from "./parts";
 import { Queue } from "./Queue";
+import { Send } from "./Send";
 import { Trim } from "./Trim";
 import { kept, speech, stays, type MarkId, type View } from "./view";
 import { CODECS } from "./words";
@@ -26,6 +27,7 @@ export function Tide({ v }: { v: View | null }) {
   const { view, version, adding } = usePress();
   const [comparing, setComparing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [sending, setSending] = useState(false);
   const [trimming, setTrimming] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
 
@@ -84,7 +86,12 @@ export function Tide({ v }: { v: View | null }) {
                   <Going v={v} />
                 ) : (
                   v.phase === "done" && (
-                    <Did v={v} onCompare={() => setComparing(true)} onDelete={() => setDeleting(true)} />
+                    <Did
+                      v={v}
+                      onCompare={() => setComparing(true)}
+                      onDelete={() => setDeleting(true)}
+                      onSend={() => setSending(true)}
+                    />
                   )
                 )}
               </div>
@@ -99,6 +106,7 @@ export function Tide({ v }: { v: View | null }) {
       </main>
       {comparing && v && <Compare v={v} onClose={() => setComparing(false)} />}
       {deleting && v?.job.output && <KeepOne v={v} onClose={() => setDeleting(false)} />}
+      {sending && v?.job.output && <SendDone v={v} onClose={() => setSending(false)} />}
     </>
   );
 }
@@ -345,10 +353,13 @@ function Going({ v }: { v: View }) {
   );
 }
 
-function Did({ v, onCompare, onDelete }: { v: View; onCompare: () => void; onDelete: () => void }) {
-  if (v.job.output?.deletedOriginal) return <p id="did">The original is deleted.</p>;
+function Did(props: { v: View; onCompare: () => void; onDelete: () => void; onSend: () => void }) {
+  const { v, onCompare, onDelete } = props;
+  const send = <Word onClick={props.onSend}>Send to</Word>;
+  if (v.job.output?.deletedOriginal) return <p id="did">The original is deleted. {send}</p>;
   return (
     <p id="did">
+      {send}
       <Word onClick={onCompare}>Compare</Word>
       <Word onClick={() => usePress.getState().reset(v.id)}>Go again</Word>
       <Word onClick={onDelete}>Delete the original</Word>
@@ -438,6 +449,15 @@ function Actions({ v }: { v: View }) {
       </div>
     </div>
   );
+}
+
+/** This finished video, or all the finished ones on the list. */
+function SendDone({ v, onClose }: { v: View; onClose: () => void }) {
+  const jobs = usePress((s) => s.jobs);
+  const done = jobs.flatMap((j) => (j.state === "success" && j.output ? [j.output.path] : []));
+  const one = { name: "This video", paths: [v.job.output?.path ?? ""] };
+  const all = { name: `All ${done.length} finished`, paths: done };
+  return <Send choices={done.length > 1 ? [one, all] : [one]} onClose={onClose} />;
 }
 
 /** The last question before only the new copy is left. */

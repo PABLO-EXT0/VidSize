@@ -86,6 +86,12 @@ class DiscardVideoArgs {
 }
 
 @InvokeArg
+class SendVideosArgs {
+    lateinit var app: String
+    lateinit var paths: Array<String>
+}
+
+@InvokeArg
 class OpenVideoArgs {
     lateinit var uri: String
 }
@@ -387,6 +393,24 @@ class AndroidEncoderPlugin(private val activity: Activity) : Plugin(activity) {
     @ActivityCallback
     private fun deleteResult(invoke: Invoke, result: ActivityResult) {
         invoke.resolve(JSObject().apply { put("deleted", result.resultCode == Activity.RESULT_OK) })
+    }
+
+    @Command
+    fun sendVideos(invoke: Invoke) {
+        val args = invoke.parseArgs(SendVideosArgs::class.java)
+        inBackground(invoke, reader) {
+            val result = Handoff.send(screen, args.app, args.paths.toList())
+            JSObject().apply {
+                put("installed", result.installed)
+                put("sent", result.sent)
+                put("gone", result.gone)
+            }
+        }
+    }
+
+    @Command
+    fun openOrbit(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("opened", Handoff.openOrbit(screen)) })
     }
 
     @Command

@@ -29,12 +29,25 @@ export interface Handlers {
   isBusy: () => boolean;
 }
 
+/** An app videos can be handed to. `locked` is Sleeve's Locked. */
+export type OtherApp = "boxcar" | "sleeve" | "locked";
+export interface Sent {
+  /** False when the app is not here, or is too old to take them. */
+  installed: boolean;
+  sent: number;
+  /** No longer where they were. */
+  gone: number;
+}
+
 export interface Api {
   caps(): Promise<HardwareCaps>;
   version(): Promise<string>;
   probe(paths: string[]): Promise<ProbeResult[]>;
   /** Videos another app sent here, each given once. */
   takeShared(): Promise<string[]>;
+  sendVideos(to: OtherApp, paths: string[]): Promise<Sent>;
+  /** Opens the place to install it from. */
+  getApp(name: "boxcar" | "sleeve"): Promise<void>;
   scanFolder(folder: string): Promise<FolderScan>;
   /** Removed or shrunk: not to be offered from the folder again. */
   setDoneWith(files: FolderFile[]): Promise<void>;
@@ -128,11 +141,15 @@ async function tauriApi(): Promise<Api> {
       }),
     pickFolder: () => open({ directory: true }),
     takeShared: () => invoke("take_shared"),
+    sendVideos: (to, paths) => invoke("send_videos", { to, paths }),
+    getApp: (name) => invoke("get_app", { name }),
     listen: async ({ onStatus, onProgress, onDrag, onReturn, isBusy }) => {
       // Android resumes the page after it has taken in what another app sent.
       document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && onReturn());
       window.addEventListener("focus", () => onReturn());
       await Promise.all([
+        // A second start of VidSize, by another app, while this window is open.
+        listen("shared", () => onReturn()),
         listen<JobStatusEvent>("job-status", (e) => onStatus(e.payload)),
         listen<JobProgressEvent>("job-progress", (e) => onProgress(e.payload)),
         getCurrentWebview().onDragDropEvent(({ payload }) => {

@@ -14,6 +14,12 @@ Smart cross-platform video compressor for **Linux**, **Windows**, and **Android*
 - **Non-Destructive Safety**: Outputs to `<stem>_vidsize_<profile>.mp4` (or `Movies/VidSize` on Android) with an opt-in **Delete original after verified output** toggle.
 - **Ed25519-Signed Updater Feed**: Protected by a GitHub `release` Environment with required reviewers. See [docs/UPDATER_SETUP.md](docs/UPDATER_SETUP.md).
 
+## Working with the other apps
+
+A finished video, on the main screen or on the Shelf, can be sent to Boxcar, and on a phone to Sleeve or
+straight into Sleeve's Locked. Boxcar, Grabbit and Sleeve can send videos to VidSize the same way. On a
+computer each app notes where it was started from, so an app is found once it has been opened.
+
 ## Development
 
 ```bash

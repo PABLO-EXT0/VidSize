@@ -12,6 +12,13 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- The apps videos are sent to. Without this Android hides whether they are installed. -->
+    <queries>
+        <package android:name="com.boxcar.app" />
+        <package android:name="space.vortexmc.sleeve" />
+        <package android:name="space.vortexmc.orbit" />
+    </queries>
+
     <application>
         <!-- Lets other apps (Sleeve, a gallery) send videos here. Merged into the app's own activity. -->
         <activity
