@@ -372,7 +372,8 @@ export const usePress = create<State>((set, get) => {
               profile: settings.default_profile,
               custom_target_mb: settings.default_profile === "custom" ? tidyMb(media.size_bytes * 0.34) : null,
               codec: settings.default_codec,
-              audio_mode: "keep",
+              // Heavy sound is made lighter; light sound is copied as it is.
+              audio_mode: "compress",
               trim_start_sec: null,
               trim_end_sec: null,
               downscale_1080: false,

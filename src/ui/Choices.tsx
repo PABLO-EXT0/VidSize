@@ -57,8 +57,8 @@ export function Choices({
           onClose={onClose}
           value={options.audio_mode}
           list={[
-            { value: "keep", name: SOUND.keep, about: "Just as it is." },
-            { value: "compress", name: SOUND.compress, about: "128 kbps. Fine for talking and most music." },
+            { value: "compress", name: SOUND.compress, about: "Only heavy sound is made lighter, so it is hard to tell apart." },
+            { value: "keep", name: SOUND.keep, about: "Leave the sound alone." },
             { value: "mute", name: SOUND.mute, about: "A silent video." },
           ]}
           onPick={(audio_mode) => setOptions(v.id, { audio_mode })}

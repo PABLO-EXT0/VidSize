@@ -94,6 +94,9 @@ pub struct PreviewClips {
     pub fps: f64,
     pub before: Vec<String>,
     pub after: Vec<String>,
+    /// The sound of the same seconds, as data URLs. None where there is none to play.
+    pub sound_before: Option<String>,
+    pub sound_after: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

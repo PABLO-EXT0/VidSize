@@ -209,3 +209,24 @@ fn interface_and_encoder_agree() {
         assert_eq!((a.plan.output_bytes, a.plan.floor_bytes, a.plan.guard), (b.plan.output_bytes, b.plan.floor_bytes, b.plan.guard), "case {i}");
     }
 }
+
+#[test]
+fn only_heavy_mono_or_stereo_sound_is_made_lighter() {
+    use vidsize_core::plan::copies_audio;
+    let mut media = clip(1280, 720, 30.0, 8.0);
+    media.has_audio = true;
+    media.audio_codec = Some("aac".into());
+    for (channels, bps, copied) in [
+        (2, Some(320_000), false),
+        (2, Some(160_000), true),
+        (2, None, true),
+        (1, Some(128_000), false),
+        (1, Some(96_000), true),
+        (6, Some(640_000), true),
+    ] {
+        media.audio_channels = channels;
+        media.audio_bitrate_bps = bps;
+        assert_eq!(copies_audio(&media, AudioMode::Compress), copied, "{channels} at {bps:?}");
+        assert!(copies_audio(&media, AudioMode::Keep));
+    }
+}

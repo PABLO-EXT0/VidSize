@@ -98,6 +98,21 @@ export function standIn(): Api {
       ...more,
     });
   const calledOff = new Set<string>();
+  /** Five seconds of a quiet hum, so there is something to hear. */
+  const tone = (hz: number) => {
+    const rate = 8000;
+    const n = rate * 5;
+    const view = new DataView(new ArrayBuffer(44 + n * 2));
+    const text = (at: number, t: string) => [...t].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, "RIFF");
+    view.setUint32(4, 36 + n * 2, true);
+    text(8, "WAVEfmt ");
+    [16, 0x10001, rate, rate * 2, 0x100002].forEach((v, i) => view.setUint32(16 + i * 4, v, true));
+    text(36, "data");
+    view.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) view.setInt16(44 + i * 2, Math.sin((i * hz * 2 * Math.PI) / rate) * 2000, true);
+    return `data:audio/wav;base64,${btoa(String.fromCharCode(...new Uint8Array(view.buffer)))}`;
+  };
   return {
     caps: async () => caps,
     version: async () => "0.0.0",
@@ -119,7 +134,7 @@ export function standIn(): Api {
         progress(i / 8);
       }
       const clip = (rough: number) => Array.from({ length: 60 }, (_, i) => paint(media, at + i / 12, 720, rough));
-      return { fps: 12, before: clip(0.9), after: clip(0.1) };
+      return { fps: 12, before: clip(0.9), after: clip(0.1), sound_before: tone(440), sound_after: tone(440) };
     },
     cancelPreview: async (ticket) => void calledOff.add(ticket),
     enqueue: async (jobs) => {

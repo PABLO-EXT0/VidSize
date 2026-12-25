@@ -15,6 +15,16 @@ async function load(url: string): Promise<HTMLImageElement> {
   await image.decode();
   return image;
 }
+/** A player for one side's sound. A blob, because the page may not fetch data URLs. */
+function player(url: string | null): HTMLAudioElement | null {
+  if (!url) return null;
+  const [head, body] = url.split(",");
+  const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+  const audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: head.slice(5).split(";")[0] })));
+  audio.loop = true;
+  return audio;
+}
+type Side = 0 | 1;
 interface Film {
   fps: number;
   before: HTMLImageElement[];
@@ -22,6 +32,8 @@ interface Film {
   canvases: [HTMLCanvasElement, HTMLCanvasElement];
   since: number;
   shown: number;
+  sounds: (HTMLAudioElement | null)[];
+  hearing: Side | null;
 }
 function draw(film: Film, at: number): void {
   film.shown = at;
@@ -35,6 +47,26 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
   const [error, setError] = useState("");
   const [done, setDone] = useState(0);
   const film = useRef<Film | null>(null);
+  const [heard, setHeard] = useState<Side | null>(null);
+  const [has, setHas] = useState([false, false]);
+
+  /** Plays one side's sound, with the picture in step with it. */
+  const hear = (side: Side) => {
+    const f = film.current;
+    const next = f?.sounds[side];
+    if (!f || !next) return;
+    const at = ((performance.now() - f.since) / 1000) % (f.before.length / f.fps);
+    f.sounds.forEach((a) => a?.pause());
+    next.currentTime = at;
+    next.play().then(
+      () => {
+        f.hearing = side;
+        setHeard(side);
+      },
+      // Not allowed until the person presses something, which these buttons are.
+      () => setHeard(null),
+    );
+  };
   const [line, setLine] = useState(0.5);
   const held = useRef<{ id: number; off: number; x: number } | null>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -49,7 +81,7 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
     tank.setComparing(true);
     const { clips, stop } = usePress.getState().preview(id, (share) => open && setDone(share));
     clips
-      .then(async ({ fps, before, after }) => {
+      .then(async ({ fps, before, after, sound_before, sound_after }) => {
         const [first, second] = await Promise.all([Promise.all(before.map(load)), Promise.all(after.map(load))]);
         if (!open) return;
         const canvases = [first[0], second[0]].map((image) => {
@@ -57,10 +89,13 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
           [canvas.width, canvas.height] = [image.width, image.height];
           return canvas;
         }) as [HTMLCanvasElement, HTMLCanvasElement];
-        film.current = { fps, before: first, after: second, canvases, since: performance.now(), shown: 0 };
+        const sounds = [player(sound_before), player(sound_after)];
+        film.current = { fps, before: first, after: second, canvases, since: performance.now(), shown: 0, sounds, hearing: null };
+        setHas(sounds.map(Boolean));
         draw(film.current, 0);
         tank.pairUp(...canvases);
         setState("shown");
+        hear(sounds[1] ? 1 : 0);
       })
       .catch((e) => {
         if (!open) return;
@@ -70,6 +105,11 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
     return () => {
       open = false;
       stop();
+      film.current?.sounds.forEach((a) => {
+        if (!a) return;
+        a.pause();
+        URL.revokeObjectURL(a.src);
+      });
       film.current = null;
       tank.setComparing(false);
       // The tank's words can only take the focus once they are back.
@@ -96,7 +136,9 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
     const f = film.current;
     if (f) {
       // Both sides take the same frame, so they never drift apart.
-      const at = Math.floor(((performance.now() - f.since) / 1000) * f.fps) % f.before.length;
+      const audio = f.hearing === null ? null : f.sounds[f.hearing];
+      const clock = audio && !audio.paused ? audio.currentTime : (performance.now() - f.since) / 1000;
+      const at = Math.floor(clock * f.fps) % f.before.length;
       if (at !== f.shown) {
         draw(f, at);
         tank.playPair(...f.canvases);
@@ -202,6 +244,18 @@ export function Compare({ v, onClose }: { v: View; onClose: () => void }) {
         <p role="status" className={state === "waiting" ? "waiting" : undefined}>
           {say}
         </p>
+        {state === "shown" && (has[0] || has[1]) && (
+          <div className="hear" role="group" aria-label="Which sound to hear">
+            {(["Hear original", "Hear new"] as const).map(
+              (name, side) =>
+                has[side] && (
+                  <button key={name} type="button" className="word" aria-pressed={heard === side} onClick={() => hear(side as Side)}>
+                    {name}
+                  </button>
+                ),
+            )}
+          </div>
+        )}
         <Big onClick={onClose}>{state === "waiting" ? "Cancel" : "Back to the tank"}</Big>
       </div>
     </section>

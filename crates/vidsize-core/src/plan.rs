@@ -6,7 +6,11 @@ pub const MB: f64 = 1024.0 * 1024.0;
 /// Share of an exact-MB target left for the picture and sound; the rest is container overhead.
 const TARGET_SHARE: f64 = 0.985;
 const MIN_VIDEO_BPS: f64 = 100_000.0;
-const COMPRESSED_AUDIO_BPS: f64 = 128_000.0;
+/// Light enough to save room, and high enough that AAC is hard to tell from the original.
+const STEREO_AUDIO_BPS: f64 = 128_000.0;
+const MONO_AUDIO_BPS: f64 = 80_000.0;
+/// Sound is only encoded again when it is this much over the target.
+const HEAVY_SOUND: f64 = 1.25;
 const ASSUMED_AUDIO_BPS: f64 = 192_000.0;
 /// A trim shorter than this is treated as no trim.
 pub const MIN_TRIM_SEC: f64 = 0.5;
@@ -93,6 +97,22 @@ pub fn can_copy_audio(codec: Option<&str>) -> bool {
     matches!(codec, Some("aac" | "mp3" | "ac3" | "eac3" | "alac" | "opus"))
 }
 
+fn audio_target(media: &MediaInfo) -> f64 {
+    if media.audio_channels == 1 {
+        MONO_AUDIO_BPS
+    } else {
+        STEREO_AUDIO_BPS
+    }
+}
+
+/// Whether the sound goes into the new file untouched. "Smaller" only encodes
+/// mono or stereo sound that is known to be heavy; surround is left as it is.
+pub fn copies_audio(media: &MediaInfo, mode: AudioMode) -> bool {
+    let heavy = media.audio_channels <= 2
+        && media.audio_bitrate_bps.is_some_and(|b| b as f64 > audio_target(media) * HEAVY_SOUND);
+    can_copy_audio(media.audio_codec.as_deref()) && (mode == AudioMode::Keep || (mode == AudioMode::Compress && !heavy))
+}
+
 pub fn audio_bps(media: &MediaInfo, mode: AudioMode) -> f64 {
     if !media.has_audio {
         return 0.0;
@@ -100,8 +120,8 @@ pub fn audio_bps(media: &MediaInfo, mode: AudioMode) -> f64 {
     let source = source_audio_bps(media);
     match mode {
         AudioMode::Mute => 0.0,
-        AudioMode::Compress => source.min(COMPRESSED_AUDIO_BPS),
-        AudioMode::Keep if can_copy_audio(media.audio_codec.as_deref()) => source,
+        _ if copies_audio(media, mode) => source,
+        AudioMode::Compress => source.min(audio_target(media)),
         AudioMode::Keep => source.min(ASSUMED_AUDIO_BPS),
     }
 }

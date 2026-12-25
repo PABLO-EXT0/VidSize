@@ -3,12 +3,14 @@ package com.vidsize.encoder
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -40,6 +42,7 @@ import androidx.media3.transformer.VideoEncoderSettings
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
 /** A failure whose message is fit to show to the person using the app. */
@@ -255,6 +258,53 @@ class Media3Transcoder(private val context: Context) {
     }
 
     /** Pictures at the given times, as JPEG data URLs. */
+    /** The sound of a stretch, copied into a small MP4 without encoding it again. */
+    fun audioClip(path: String, startSec: Double, endSec: Double): String? {
+        val extractor = MediaExtractor()
+        val out = File.createTempFile("sound", ".m4a", context.cacheDir)
+        var muxer: MediaMuxer? = null
+        try {
+            extractor.setDataSource(context, toUri(path), null)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return null
+            val format = extractor.getTrackFormat(track)
+            extractor.selectTrack(track)
+            val writer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
+            val to = writer.addTrack(format)
+            writer.start()
+            val from = (startSec * 1_000_000).toLong()
+            extractor.seekTo(from, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            val buffer = ByteBuffer.allocate(1 shl 20)
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                val size = extractor.readSampleData(buffer, 0)
+                val at = extractor.sampleTime
+                if (size < 0 || at > (endSec * 1_000_000).toLong()) break
+                if (at >= from) {
+                    val flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
+                    info.set(0, size, at - from, flags)
+                    writer.writeSampleData(to, buffer, info)
+                }
+                extractor.advance()
+            }
+            writer.stop()
+            return "data:audio/mp4;base64," + Base64.encodeToString(out.readBytes(), Base64.NO_WRAP)
+        } catch (e: Exception) {
+            // Some kinds of sound cannot go into an MP4. The picture is still shown.
+            Log.w("VidSize", "audio clip", e)
+            return null
+        } finally {
+            muxer?.release()
+            extractor.release()
+            out.delete()
+        }
+    }
+
     fun frames(
         path: String,
         atSec: DoubleArray,
