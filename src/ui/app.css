@@ -1950,3 +1950,5 @@ nav {
     transition: none !important;
   }
 }
+/* a touch screen: no side bars or edge stretch, so it behaves like an app */
+@media(pointer:coarse){*{scrollbar-width:none!important;overscroll-behavior:none!important;-webkit-touch-callout:none}::-webkit-scrollbar{display:none}}
